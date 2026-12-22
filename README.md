@@ -69,6 +69,23 @@ Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated dr
 
 See [docs/design-system.md](./docs/design-system.md) for the admin UI stylesheet architecture (`@layer` + `:root` design tokens, no Tailwind).
 
+## Commands
+
+- `udone-cms` — Run the CMS HTTP server (flags below).
+- `udone-cms types [-root .] [-config admin/config.yml] [-out path]` — Generate TypeScript `.d.ts` interfaces from the CMS schema.
+- `udone-cms version` — Print the version and build date.
+
+## Releases
+
+Pushing a semver tag on `main` triggers [`.github/workflows/release.yml`](./.github/workflows/release.yml):
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The workflow builds `CGO_ENABLED=0` binaries for Linux, macOS, and Windows (`amd64` and `arm64`) with `SHA256SUMS`, smoke-tests them on all three operating systems, and publishes a GitHub Release using the matching section from [`CHANGELOG.md`](./CHANGELOG.md).
+
 ## Roadmap
 
 - **Milestone 1 (done):** `config.yml` compat subset → `Schema IR`, `LocalGitStore` + auto-commit + build hook, embedded Admin UI, `/preview/`.

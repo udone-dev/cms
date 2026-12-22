@@ -102,6 +102,49 @@ func TestRun_Types(t *testing.T) {
 	assert.Contains(t, stdout.String(), "export interface Collections {")
 }
 
+func TestFormatVersion(t *testing.T) {
+	tests := map[string]struct {
+		ver       string
+		buildDate string
+		want      string
+	}{
+		"dev without date": {ver: "dev", buildDate: "", want: "udone-cms dev"},
+		"release with date": {
+			ver:       "0.1.0",
+			buildDate: "2026-12-23",
+			want:      "udone-cms 0.1.0 (2026-12-23)",
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, formatVersion(tt.ver, tt.buildDate))
+		})
+	}
+}
+
+func TestRun_Version(t *testing.T) {
+	tests := map[string]struct {
+		arg string
+	}{
+		"subcommand":  {arg: "version"},
+		"single dash": {arg: "-version"},
+		"double dash": {arg: "--version"},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+
+			var stdout, stderr bytes.Buffer
+			err := run(ctx, []string{tt.arg}, &stdout, &stderr)
+			require.NoError(t, err)
+			assert.Equal(t, formatVersion(version, date)+"\n", stdout.String())
+		})
+	}
+}
+
 func TestDefaultOriginURL(t *testing.T) {
 	tests := map[string]struct {
 		addr string

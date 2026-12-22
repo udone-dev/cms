@@ -26,6 +26,18 @@ import (
 	"github.com/udone-dev/cms/internal/store"
 )
 
+var (
+	version = "dev"
+	date    = ""
+)
+
+func formatVersion(ver, buildDate string) string {
+	if buildDate != "" {
+		return fmt.Sprintf("udone-cms %s (%s)", ver, buildDate)
+	}
+	return fmt.Sprintf("udone-cms %s", ver)
+}
+
 type errWriter struct {
 	w   io.Writer
 	err error
@@ -88,6 +100,10 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr error) {
+	if len(args) > 0 && (args[0] == "version" || args[0] == "-version" || args[0] == "--version") {
+		_, err := fmt.Fprintln(stdout, formatVersion(version, date))
+		return err
+	}
 	if len(args) > 0 && args[0] == "types" {
 		return runTypes(args[1:], stdout, stderr)
 	}
