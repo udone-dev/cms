@@ -1,0 +1,11 @@
+// cms.udone.dev: the static output of site/ and the installers, served by a
+// Worker with static assets and no script. Deployed by
+// .github/workflows/site.yml.
+{
+  "name": "udone-cms-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../site/dist" },
+  "routes": [{ "pattern": "cms.udone.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

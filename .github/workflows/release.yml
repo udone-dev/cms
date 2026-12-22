@@ -157,3 +157,10 @@ jobs:
             args+=(--prerelease)
           fi
           gh release create "${args[@]}"
+
+  # With nothing but the public release and the installer: what a user does.
+  verify:
+    needs: publish
+    uses: ./.github/workflows/install.yml
+    with:
+      version: ${{ github.ref_name }}

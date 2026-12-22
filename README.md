@@ -8,13 +8,21 @@ A lightweight, standalone Go single-binary CMS designed for static sites and the
 - Runs any configured build command on publish/draft-preview (e.g. `udone build`).
 - Embeds an admin UI built with [Udone](https://udone.dev) (browser-native CommonMark/GFM preview via `marked` + `DOMPurify`) directly in the Go binary — no Deno, Node.js, external database, or Docker required.
 
+## Install
+
+```bash
+curl -fsSL https://cms.udone.dev/install.sh | sh      # macOS, Linux
+irm https://cms.udone.dev/install.ps1 | iex           # Windows (PowerShell)
+```
+
+The installer puts the binary from the [latest release](https://github.com/udone-dev/cms/releases/latest) in `~/.udone/bin`, after checking it against the release's `SHA256SUMS`. Set `UDONE_CMS_VERSION` to install another version. With Go, `go install github.com/udone-dev/cms/cmd/udone-cms@latest` works too.
+
 ## Quick start
 
 Local editing (no login required):
 
 ```bash
-go build -o udone-cms ./cmd/udone-cms
-./udone-cms \
+udone-cms \
   -root /path/to/site \
   -config admin/config.yml \
   -build "udone build" \
@@ -25,7 +33,7 @@ go build -o udone-cms ./cmd/udone-cms
 With email magic-link + Passkey auth (in local dev, magic links are logged to stderr unless `-smtp-host` is configured):
 
 ```bash
-./udone-cms \
+udone-cms \
   -root /path/to/site \
   -config admin/config.yml \
   -build "udone build" \
@@ -86,11 +94,11 @@ git push origin v0.1.0
 
 The workflow builds `CGO_ENABLED=0` binaries for Linux, macOS, and Windows (`amd64` and `arm64`) with `SHA256SUMS` and build provenance attestations, smoke-tests them on all three operating systems, and publishes a GitHub Release using the matching section from [`CHANGELOG.md`](./CHANGELOG.md).
 
-Released versions can also be installed directly with Go or downloaded from [GitHub Releases](https://github.com/udone-dev/cms/releases):
+After publishing, it runs the installers in [`install/`](./install) against the new release on each system.
 
-```bash
-go install github.com/udone-dev/cms/cmd/udone-cms@latest
-```
+## Site
+
+[`site/`](./site) is cms.udone.dev, one static page built with `udone build site`. [`.github/workflows/site.yml`](./.github/workflows/site.yml) publishes it with the installers when a `site-*` tag is pushed, or by hand on `main`.
 
 ## Roadmap
 
