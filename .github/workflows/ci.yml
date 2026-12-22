@@ -36,3 +36,4 @@ jobs:
       - run: ~/.udone/bin/udone check web
       - run: ~/.udone/bin/udone test web
       - run: ~/.udone/bin/udone build -out internal/ui/assets web
+      - run: ~/.udone/bin/udone build site

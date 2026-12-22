@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>udone-cms: edit the Markdown in your repository</title>
+    <meta name="description" content="A CMS in one binary for static sites. It edits the Markdown files in your repository, builds the site, and commits what you publish. No Node.js, no database server." />
+    <meta property="og:title" content="udone-cms" />
+    <meta property="og:description" content="Edit the Markdown in your repository. One binary for static sites." />
+    <meta property="og:url" content="https://cms.udone.dev/" />
+    <link rel="canonical" href="https://cms.udone.dev/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <!-- importmap -->
+  </head>
+  <body>
+    <header class="site-header wrap">
+      <a class="brand" href="/"><img src="/favicon.svg" alt="" width="36" height="36" />udone-cms</a>
+      <nav>
+        <a href="https://udone.dev">udone</a>
+        <a href="https://github.com/udone-dev/cms">GitHub</a>
+      </nav>
+    </header>
+
+    <main class="wrap">
+      <section class="hero">
+        <h1>Edit your site.<br /><mark>Keep your files.</mark></h1>
+        <p class="lead">
+          udone-cms opens the Markdown in your repository in an editor, builds the site, and commits what you publish.
+          It is one binary: no Node.js, no database server.
+        </p>
+        <div class="install" id="install">
+          <div>
+            <h2>macOS and Linux</h2>
+            <pre><code>curl -fsSL https://cms.udone.dev/install.sh | sh</code></pre>
+          </div>
+          <div>
+            <h2>Windows (PowerShell)</h2>
+            <pre><code>irm https://cms.udone.dev/install.ps1 | iex</code></pre>
+          </div>
+        </div>
+        <img class="shot" src="/src/editor.webp" width="1800" height="1224" alt="The editor: a list of posts at the left, and the title, date and Markdown body of one post at the right" />
+      </section>
+
+      <section>
+        <h2>Start in your site's folder</h2>
+        <ol class="steps">
+          <li>
+            <h3>Describe your content</h3>
+            <p>In <code>admin/config.yml</code>, name each folder and its fields. The format is a subset of Sveltia CMS's and Decap CMS's.</p>
+            <pre><code>collections:
+  - name: posts
+    folder: content/posts
+    create: true
+    fields:
+      - { name: title, widget: string }
+      - { name: body, widget: markdown }</code></pre>
+          </li>
+          <li>
+            <h3>Run it</h3>
+            <p>Give it the command that builds your site and the folder it writes. Any command that writes static files works.</p>
+            <pre><code>udone-cms -build "udone build" -dist dist</code></pre>
+          </li>
+          <li>
+            <h3>Write and publish</h3>
+            <p>Open <code>http://127.0.0.1:4199</code>. Publishing builds the site and commits the file to Git. If the build fails, nothing is committed.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="split">
+        <div>
+          <h2>Two languages, side by side</h2>
+          <p>Compare shows the other language beside the one you edit, field by field, and copies a field across with one click.</p>
+        </div>
+        <img class="shot" src="/src/compare.webp" width="1800" height="1224" alt="Compare: the Japanese post, read-only, beside the English one being edited" />
+      </section>
+
+      <section>
+        <h2>What you get</h2>
+        <dl class="features">
+          <div><dt>Plain files</dt><dd>Content stays Markdown with YAML front matter. Fields keep the order of your config, so a save shows up as a small diff.</dd></div>
+          <div><dt>Drafts and previews</dt><dd>Save a draft and see it in a build of its own before it is published.</dd></div>
+          <div><dt>Sign-in when you need it</dt><dd>On your machine there is none. On a server, editors use an email link or a passkey.</dd></div>
+          <div><dt>Types from your schema</dt><dd><code>udone-cms types</code> writes TypeScript types for your content.</dd></div>
+        </dl>
+      </section>
+    </main>
+
+    <footer class="site-footer wrap">
+      <p>MIT licensed. This page is built with <a href="https://udone.dev">udone</a>.</p>
+      <a href="https://github.com/udone-dev/cms/releases">Releases</a>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

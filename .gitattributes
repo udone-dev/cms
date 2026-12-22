@@ -1,0 +1,4 @@
+# go:embed takes these files as they are checked out, and index.html has their
+# hashes: line endings changed on Windows would leave the admin UI blank.
+internal/ui/assets/** -text
+*.sh text eol=lf

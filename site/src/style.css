@@ -1,0 +1,86 @@
+/* ---------- Tokens ----------
+   Those of udone.dev (site/src/style.css in udone). */
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --line: #e7e7e7;
+  --text: #111111;
+  --text-dim: #555555;
+  /* Highlights only: marks and underlines, never text or large fills. */
+  --dashi: #f7d777;
+  --code-bg: #141414;
+  --code-text: #f2f2f2;
+  --code-button: #333333;
+  --code-button-hover: #4a4a4a;
+  --radius: 16px;
+  --content: 72rem;
+  --font-sans: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --shadow: 0 24px 60px -36px rgb(0 0 0 / 0.35);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0a0a0a;
+    --line: #262626;
+    --text: #f2f2f2;
+    --text-dim: #ababab;
+    --code-bg: #1b1b1b;
+    --shadow: 0 30px 80px -35px rgb(0 0 0 / 0.8);
+  }
+}
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1.0625rem/1.65 var(--font-sans); -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, dl, dd, ol { margin: 0; padding: 0; }
+h1, h2, h3 { letter-spacing: -0.02em; line-height: 1.15; text-wrap: balance; }
+h1 { font-size: clamp(2.6rem, 7vw, 5rem); font-weight: 650; letter-spacing: -0.04em; line-height: 1.05; }
+h2 { font-size: clamp(1.75rem, 3.6vw, 2.6rem); font-weight: 600; }
+h3 { font-size: 1.2rem; }
+p { color: var(--text-dim); }
+a { color: inherit; text-decoration-color: var(--dashi); text-decoration-thickness: 2px; text-underline-offset: 0.25em; }
+:focus-visible { outline: 3px solid var(--dashi); outline-offset: 3px; border-radius: 4px; }
+mark { background: linear-gradient(var(--dashi), var(--dashi)) 0 92% / 100% 0.09em no-repeat; color: inherit; }
+code { font-family: var(--font-mono); font-size: 0.9em; }
+pre { margin: 0; padding: 1rem 1.2rem; overflow-x: auto; background: var(--code-bg); color: var(--code-text); border-radius: 12px; font-size: 0.95rem; line-height: 1.6; }
+.wrap { width: 100%; max-width: calc(var(--content) + 3rem); margin: 0 auto; padding-inline: 1.5rem; }
+
+/* ---------- Header and footer ---------- */
+.site-header { display: flex; align-items: center; justify-content: space-between; padding-block: 1rem; }
+.brand { display: inline-flex; align-items: center; gap: 0.6rem; font-size: 1.15rem; font-weight: 650; text-decoration: none; }
+.site-header nav { display: flex; gap: 1.5rem; }
+.site-header nav a { text-decoration: none; }
+.site-header nav a:hover { text-decoration: underline; text-decoration-color: var(--dashi); text-decoration-thickness: 2px; }
+.site-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem 2rem; padding-block: 2.5rem; border-top: 1px solid var(--line); }
+
+/* ---------- Sections ---------- */
+section { padding-block: clamp(3rem, 7vw, 5.5rem); }
+.hero { padding-top: clamp(2.5rem, 6vw, 5rem); }
+.lead { max-width: 40rem; margin-top: 1.5rem; font-size: clamp(1.1rem, 1.6vw, 1.25rem); }
+.install { display: grid; gap: 1.25rem; margin: 2.25rem 0 3.5rem; }
+.install h2 { margin-bottom: 0.6rem; font-size: 1rem; letter-spacing: 0; }
+.copy { margin-top: 0.5rem; min-height: 2.5rem; padding: 0 0.9rem; border: 0; border-radius: 8px; background: var(--code-button); color: var(--code-text); font: 600 0.9rem var(--font-sans); cursor: pointer; }
+.copy:hover { background: var(--code-button-hover); }
+@media (min-width: 40rem) {
+  .install > div { position: relative; }
+  .install pre { padding-right: 6.5rem; }
+  .copy { position: absolute; right: 0.5rem; bottom: 0.5rem; margin: 0; }
+}
+@media (min-width: 60rem) { .install { grid-template-columns: 1fr 1fr; } }
+.shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+
+.steps { display: grid; gap: 2.5rem; margin-top: 2.5rem; list-style: none; }
+.steps li { padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.steps p { max-width: 38rem; margin: 0.5rem 0 1rem; }
+.split { display: grid; gap: 2rem; }
+.split p { margin-top: 1rem; }
+.features { display: grid; gap: 2rem 3rem; margin-top: 2.5rem; }
+.features dt { font-size: 1.15rem; font-weight: 600; }
+.features dd { margin-top: 0.35rem; color: var(--text-dim); }
+@media (min-width: 60rem) {
+  .steps li { display: grid; grid-template: auto 1fr / 5fr 7fr; gap: 0 3rem; }
+  .steps h3, .steps p { grid-column: 1; }
+  .steps pre { grid-area: 1 / 2 / span 2; align-self: start; }
+  .split { grid-template-columns: 4fr 8fr; align-items: center; gap: 3rem; }
+  .features { grid-template-columns: 1fr 1fr; }
+}
