@@ -181,17 +181,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		}
 	}
 
-	handler, err := server.New(server.Config{
+	serverCfg := server.Config{
 		SiteID:       *siteID,
 		Schema:       sch,
 		Store:        gitStore,
-		Drafts:       draftStore,
-		Auth:         authSvc,
 		DistDir:      distDir,
 		DraftDistDir: draftPreviewDir,
 		SecureCookie: secureCookie,
 		Logger:       logger,
-	})
+	}
+	if draftStore != nil {
+		serverCfg.Drafts = draftStore
+	}
+	if authSvc != nil {
+		serverCfg.Auth = authSvc
+	}
+	handler, err := server.New(serverCfg)
 	if err != nil {
 		return err
 	}
