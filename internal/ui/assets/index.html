@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Udone CMS</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">U</span>
+          <div>
+            <strong>Udone CMS</strong>
+            <small id="site-id">local</small>
+          </div>
+        </div>
+        <div class="sidebar-section">
+          <div class="sidebar-label">Collections</div>
+          <nav id="collections"></nav>
+        </div>
+        <div class="sidebar-section">
+          <div class="sidebar-row">
+            <div class="sidebar-label">Entries</div>
+            <button id="new-entry-btn" class="btn-ghost" type="button" hidden>+ New</button>
+          </div>
+          <nav id="entries"></nav>
+        </div>
+        <div class="sidebar-footer">
+          <a id="preview-link" class="preview-link" href="/preview/" target="_blank" rel="noopener" hidden>Open preview ↗</a>
+        </div>
+      </aside>
+      <main class="workspace">
+        <header class="topbar">
+          <div>
+            <h1 id="entry-title">Loading…</h1>
+            <p id="entry-meta" class="muted"></p>
+          </div>
+          <div class="topbar-actions">
+            <div id="locale-tabs" class="locale-tabs"></div>
+            <button id="save-btn" class="btn-primary" type="button" disabled>Save &amp; Build</button>
+          </div>
+        </header>
+        <div id="status-banner" class="status-banner" hidden></div>
+        <form id="editor-form" class="editor-form" novalidate></form>
+      </main>
+    </div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

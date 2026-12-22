@@ -1,0 +1,184 @@
+package schema
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestParseDecapConfig(t *testing.T) {
+	tests := map[string]struct {
+		yaml    string
+		wantErr string
+		check   func(t *testing.T, s *Schema)
+	}{
+		"foalk-site shaped config": {
+			yaml: `
+backend:
+  name: github
+  repo: foalk-inc/foalk-site
+  branch: content
+i18n:
+  structure: multiple_folders
+  locales: [ja, en]
+media_folder: src/content/uploads
+public_folder: /uploads
+collections:
+  - name: company
+    label: Company page
+    folder: src/content/company
+    i18n: true
+    create: false
+    delete: false
+    slug: index
+    summary: "{{title}}"
+    fields:
+      - { name: title, label: Title, widget: string, i18n: true }
+      - name: news
+        label: News
+        widget: list
+        required: false
+        summary: "{{date}} — {{title}}"
+        fields:
+          - { name: date, label: Date, widget: datetime, format: "YYYY-MM-DD", date_format: "YYYY.MM.DD", time_format: false, picker_utc: true }
+          - { name: title, label: Title, widget: string }
+      - name: representative
+        label: Representative
+        widget: object
+        fields:
+          - { name: name, label: Name, widget: string }
+      - { name: body, label: Body, widget: markdown, i18n: true }
+`,
+			check: func(t *testing.T, s *Schema) {
+				assert.Equal(t, "ja", s.I18n.DefaultLocale)
+				assert.Equal(t, []string{"ja", "en"}, s.I18n.Locales)
+				assert.Equal(t, "src/content/uploads", s.MediaFolder)
+				assert.Equal(t, "/uploads", s.PublicFolder)
+
+				col, ok := s.Collection("company")
+				require.True(t, ok)
+				assert.False(t, col.Create)
+				assert.False(t, col.Delete)
+				assert.True(t, col.I18n)
+				require.Len(t, col.Fields, 4)
+
+				assert.Equal(t, "translate", col.Fields[0].I18n)
+				assert.True(t, col.Fields[0].Required)
+				assert.False(t, col.Fields[1].Required)
+				assert.Equal(t, "{{date}} — {{title}}", col.Fields[1].Summary)
+				require.Len(t, col.Fields[1].Fields, 2)
+				dateField := col.Fields[1].Fields[0]
+				assert.Equal(t, false, dateField.TimeFormat)
+				assert.Equal(t, "YYYY-MM-DD", dateField.Format)
+				assert.Equal(t, "YYYY.MM.DD", dateField.DateFormat)
+				assert.True(t, dateField.PickerUTC)
+			},
+		},
+		"minimal single locale": {
+			yaml: `
+collections:
+  - name: posts
+    folder: content/posts
+    fields:
+      - { name: title, widget: string }
+      - { name: body, widget: markdown }
+`,
+			check: func(t *testing.T, s *Schema) {
+				col, ok := s.Collection("posts")
+				require.True(t, ok)
+				assert.True(t, col.Create)
+				assert.True(t, col.Delete)
+				assert.Equal(t, "posts", col.Name)
+			},
+		},
+		"invalid yaml": {
+			yaml:    "collections: [unclosed",
+			wantErr: "parse config yaml",
+		},
+		"missing collection name": {
+			yaml: `
+collections:
+  - folder: content/posts
+`,
+			wantErr: "collection name must not be empty",
+		},
+		"missing collection folder": {
+			yaml: `
+collections:
+  - name: posts
+`,
+			wantErr: `collection "posts" folder must not be empty`,
+		},
+		"duplicate collection name": {
+			yaml: `
+collections:
+  - { name: posts, folder: a }
+  - { name: posts, folder: b }
+`,
+			wantErr: `duplicate collection name "posts"`,
+		},
+		"unsupported widget": {
+			yaml: `
+collections:
+  - name: posts
+    folder: content/posts
+    fields:
+      - { name: bad, widget: unknown_widget }
+`,
+			wantErr: `unsupported widget "unknown_widget"`,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, err := ParseDecapConfig([]byte(tt.yaml))
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			tt.check(t, got)
+		})
+	}
+}
+
+func TestValidateEntry(t *testing.T) {
+	col := &Collection{
+		Name: "company",
+		Fields: []Field{
+			{Name: "title", Widget: "string", Required: true},
+			{Name: "news", Widget: "list", Required: false},
+		},
+	}
+
+	tests := map[string]struct {
+		data    map[string]any
+		wantErr string
+	}{
+		"valid with optional omitted": {
+			data: map[string]any{"title": "FOALK"},
+		},
+		"missing required string": {
+			data:    map[string]any{"news": []any{}},
+			wantErr: `missing required field "title"`,
+		},
+		"empty required string": {
+			data:    map[string]any{"title": ""},
+			wantErr: `missing required field "title"`,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateEntry(col, tt.data)
+			if tt.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantErr)
+				return
+			}
+			assert.NoError(t, err)
+		})
+	}
+}

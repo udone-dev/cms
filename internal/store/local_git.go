@@ -1,0 +1,497 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/udone-dev/cms/internal/schema"
+)
+
+// Sentinel errors returned by LocalGitStore operations.
+var (
+	ErrNotFound    = errors.New("store: entry not found")
+	ErrNotAllowed  = errors.New("store: operation not allowed")
+	ErrInvalidSlug = errors.New("store: invalid slug")
+)
+
+var (
+	slugPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	templatePattern = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
+	mediaBadChars   = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+)
+
+// EntrySummary represents one entry in a collection listing.
+type EntrySummary struct {
+	Slug    string   `json:"slug"`
+	Summary string   `json:"summary"`
+	Locales []string `json:"locales"`
+}
+
+// Entry holds all locale documents for a single collection entry.
+type Entry struct {
+	Collection string                    `json:"collection"`
+	Slug       string                    `json:"slug"`
+	Locales    map[string]map[string]any `json:"locales"`
+}
+
+// BuildResult records the outcome of the optional post-save build command.
+type BuildResult struct {
+	Ran        bool   `json:"ran"`
+	OK         bool   `json:"ok"`
+	DurationMs int64  `json:"durationMs"`
+	Output     string `json:"output,omitempty"`
+}
+
+// SaveResult contains the saved entry plus optional Git commit and build status.
+type SaveResult struct {
+	Entry  Entry       `json:"entry"`
+	Commit string      `json:"commit,omitempty"`
+	Build  BuildResult `json:"build"`
+}
+
+// Options configures a LocalGitStore instance.
+type Options struct {
+	SiteID     string
+	RootDir    string
+	Schema     *schema.Schema
+	AutoCommit bool
+	BuildCmd   string
+	Logger     *slog.Logger
+}
+
+// LocalGitStore persists entries as Markdown/YAML files inside a local site root,
+// optionally committing to Git and running a build hook on save.
+type LocalGitStore struct {
+	root       *os.Root
+	rootDir    string
+	siteID     string
+	schema     *schema.Schema
+	autoCommit bool
+	buildCmd   string
+	logger     *slog.Logger
+	mu         sync.Mutex
+}
+
+// NewLocalGitStore opens rootDir via os.Root and returns a configured store.
+func NewLocalGitStore(opts Options) (*LocalGitStore, error) {
+	if opts.RootDir == "" {
+		return nil, fmt.Errorf("store: root directory must not be empty")
+	}
+	if opts.Schema == nil {
+		return nil, fmt.Errorf("store: schema must not be nil")
+	}
+	absRoot, err := filepath.Abs(opts.RootDir)
+	if err != nil {
+		return nil, fmt.Errorf("store: resolve root dir: %w", err)
+	}
+	root, err := os.OpenRoot(absRoot)
+	if err != nil {
+		return nil, fmt.Errorf("store: open root dir %q: %w", absRoot, err)
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	siteID := opts.SiteID
+	if siteID == "" {
+		siteID = "default"
+	}
+	return &LocalGitStore{
+		root:       root,
+		rootDir:    absRoot,
+		siteID:     siteID,
+		schema:     opts.Schema,
+		autoCommit: opts.AutoCommit,
+		buildCmd:   strings.TrimSpace(opts.BuildCmd),
+		logger:     logger,
+	}, nil
+}
+
+// Close releases the underlying os.Root handle.
+func (s *LocalGitStore) Close() error {
+	return s.root.Close()
+}
+
+// ListEntries returns summaries for all Markdown entries in the given collection.
+func (s *LocalGitStore) ListEntries(ctx context.Context, collectionName string) ([]EntrySummary, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	col, ok := s.schema.Collection(collectionName)
+	if !ok {
+		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	locales := s.collectionLocales(col)
+	primary := locales[0]
+	scanDir := s.entryDir(col, primary)
+
+	dirEntries, err := fs.ReadDir(s.root.FS(), scanDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return []EntrySummary{}, nil
+		}
+		return nil, fmt.Errorf("read collection dir %q: %w", scanDir, err)
+	}
+
+	summaries := make([]EntrySummary, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".md") {
+			continue
+		}
+		slug := strings.TrimSuffix(de.Name(), ".md")
+		present := make([]string, 0, len(locales))
+		for _, loc := range locales {
+			relPath := s.entryRelPath(col, loc, slug)
+			if _, statErr := s.root.Stat(relPath); statErr == nil {
+				present = append(present, loc)
+			}
+		}
+
+		summary := slug
+		raw, readErr := s.root.ReadFile(s.entryRelPath(col, primary, slug))
+		if readErr == nil {
+			fields, _, parseErr := ParseDocument(raw)
+			if parseErr == nil {
+				summary = renderSummary(col.Summary, fields, slug)
+			}
+		}
+		summaries = append(summaries, EntrySummary{
+			Slug:    slug,
+			Summary: summary,
+			Locales: present,
+		})
+	}
+	sort.Slice(summaries, func(i, j int) bool {
+		return summaries[i].Slug < summaries[j].Slug
+	})
+	return summaries, nil
+}
+
+// GetEntry loads all existing locale documents for a collection entry.
+func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug string) (*Entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !slugPattern.MatchString(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
+	}
+	col, ok := s.schema.Collection(collectionName)
+	if !ok {
+		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	result := make(map[string]map[string]any)
+	for _, loc := range s.collectionLocales(col) {
+		relPath := s.entryRelPath(col, loc, slug)
+		raw, err := s.root.ReadFile(relPath)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("read entry %q: %w", relPath, err)
+		}
+		fields, body, err := ParseDocument(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse entry %q: %w", relPath, err)
+		}
+		fields["body"] = body
+		result[loc] = fields
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("%w: %s/%s", ErrNotFound, collectionName, slug)
+	}
+	return &Entry{
+		Collection: collectionName,
+		Slug:       slug,
+		Locales:    result,
+	}, nil
+}
+
+// SaveEntry writes locale documents, commits to local Git if enabled, and runs the build hook.
+func (s *LocalGitStore) SaveEntry(
+	ctx context.Context,
+	collectionName, slug string,
+	locales map[string]map[string]any,
+	create bool,
+) (*SaveResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !slugPattern.MatchString(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
+	}
+	col, ok := s.schema.Collection(collectionName)
+	if !ok {
+		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
+	}
+	if len(locales) == 0 {
+		return nil, fmt.Errorf("store: no locale data provided")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if create && !col.Create {
+		return nil, fmt.Errorf("%w: creating entries in %q is disabled", ErrNotAllowed, collectionName)
+	}
+
+	allowed := make(map[string]struct{})
+	for _, loc := range s.collectionLocales(col) {
+		allowed[loc] = struct{}{}
+	}
+	fieldOrder := make([]string, 0, len(col.Fields))
+	for _, f := range col.Fields {
+		fieldOrder = append(fieldOrder, f.Name)
+	}
+
+	relPaths := make([]string, 0, len(locales))
+	sortedLocales := make([]string, 0, len(locales))
+	for loc := range locales {
+		if _, valid := allowed[loc]; !valid {
+			return nil, fmt.Errorf("store: unsupported locale %q for collection %q", loc, collectionName)
+		}
+		sortedLocales = append(sortedLocales, loc)
+	}
+	sort.Strings(sortedLocales)
+
+	for _, loc := range sortedLocales {
+		data := locales[loc]
+		if err := schema.ValidateEntry(col, data); err != nil {
+			return nil, err
+		}
+		body, _ := data["body"].(string)
+		formatted, err := FormatDocument(data, fieldOrder, body)
+		if err != nil {
+			return nil, fmt.Errorf("format %s/%s (%s): %w", collectionName, slug, loc, err)
+		}
+
+		relPath := s.entryRelPath(col, loc, slug)
+		dir := path.Dir(relPath)
+		if err := s.root.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create dir %q: %w", dir, err)
+		}
+		if err := s.root.WriteFile(relPath, formatted, 0o644); err != nil {
+			return nil, fmt.Errorf("write %q: %w", relPath, err)
+		}
+		relPaths = append(relPaths, relPath)
+	}
+
+	commitSHA := ""
+	if s.autoCommit && s.hasGitDir() {
+		sha, err := s.gitCommit(ctx, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
+		if err != nil {
+			return nil, err
+		}
+		commitSHA = sha
+	}
+
+	build := s.runBuild(ctx)
+	s.logger.Info("entry saved",
+		"site_id", s.siteID,
+		"collection", collectionName,
+		"slug", slug,
+		"commit", commitSHA,
+		"build_ran", build.Ran,
+		"build_ok", build.OK,
+	)
+
+	return &SaveResult{
+		Entry: Entry{
+			Collection: collectionName,
+			Slug:       slug,
+			Locales:    locales,
+		},
+		Commit: commitSHA,
+		Build:  build,
+	}, nil
+}
+
+// SaveMedia writes an uploaded media file under schema.MediaFolder and returns its public URL path.
+func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []byte) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if s.schema.MediaFolder == "" {
+		return "", fmt.Errorf("%w: media_folder is not configured", ErrNotAllowed)
+	}
+	base := path.Base(strings.ReplaceAll(filename, "\\", "/"))
+	safe := strings.Trim(mediaBadChars.ReplaceAllString(base, "-"), "-.")
+	if safe == "" {
+		return "", fmt.Errorf("store: invalid media filename %q", filename)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	relPath := path.Join(cleanSlash(s.schema.MediaFolder), safe)
+	dir := path.Dir(relPath)
+	if err := s.root.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create media dir %q: %w", dir, err)
+	}
+	if err := s.root.WriteFile(relPath, data, 0o644); err != nil {
+		return "", fmt.Errorf("write media %q: %w", relPath, err)
+	}
+
+	if s.autoCommit && s.hasGitDir() {
+		if _, err := s.gitCommit(ctx, []string{relPath}, fmt.Sprintf("cms(media): upload %s", safe)); err != nil {
+			return "", err
+		}
+	}
+
+	publicFolder := cleanSlash(s.schema.PublicFolder)
+	if publicFolder == "" {
+		return "/" + safe, nil
+	}
+	return "/" + strings.TrimLeft(path.Join(publicFolder, safe), "/"), nil
+}
+
+func (s *LocalGitStore) collectionLocales(col *schema.Collection) []string {
+	if col.I18n && len(s.schema.I18n.Locales) > 0 {
+		out := make([]string, 0, len(s.schema.I18n.Locales))
+		if s.schema.I18n.DefaultLocale != "" {
+			out = append(out, s.schema.I18n.DefaultLocale)
+		}
+		for _, loc := range s.schema.I18n.Locales {
+			if loc != s.schema.I18n.DefaultLocale {
+				out = append(out, loc)
+			}
+		}
+		return out
+	}
+	return []string{"default"}
+}
+
+func (s *LocalGitStore) entryDir(col *schema.Collection, locale string) string {
+	folder := cleanSlash(col.Folder)
+	if col.I18n && len(s.schema.I18n.Locales) > 0 {
+		return path.Join(folder, locale)
+	}
+	return folder
+}
+
+func (s *LocalGitStore) entryRelPath(col *schema.Collection, locale, slug string) string {
+	return path.Join(s.entryDir(col, locale), slug+".md")
+}
+
+func (s *LocalGitStore) hasGitDir() bool {
+	_, err := s.root.Stat(".git")
+	return err == nil
+}
+
+func (s *LocalGitStore) gitCommit(ctx context.Context, relPaths []string, message string) (string, error) {
+	addArgs := append([]string{"add", "--"}, relPaths...)
+	if out, err := s.execGit(ctx, addArgs...); err != nil {
+		return "", fmt.Errorf("git add: %s: %w", strings.TrimSpace(out), err)
+	}
+
+	diffCmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--quiet")
+	diffCmd.Dir = s.rootDir
+	if err := diffCmd.Run(); err == nil {
+		// Nothing staged to commit.
+		return "", nil
+	} else {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return "", fmt.Errorf("git diff --cached: %w", err)
+		}
+	}
+
+	if out, err := s.execGit(ctx, "commit", "-m", message); err != nil {
+		return "", fmt.Errorf("git commit: %s: %w", strings.TrimSpace(out), err)
+	}
+	sha, err := s.execGit(ctx, "rev-parse", "--short", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse: %w", err)
+	}
+	return strings.TrimSpace(sha), nil
+}
+
+func (s *LocalGitStore) execGit(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = s.rootDir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func (s *LocalGitStore) runBuild(ctx context.Context) BuildResult {
+	if s.buildCmd == "" {
+		return BuildResult{Ran: false}
+	}
+	start := time.Now()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(ctx, "pwsh", "-NoProfile", "-Command", s.buildCmd)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", s.buildCmd)
+	}
+	cmd.Dir = s.rootDir
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	return BuildResult{
+		Ran:        true,
+		OK:         err == nil,
+		DurationMs: time.Since(start).Milliseconds(),
+		Output:     strings.TrimSpace(buf.String()),
+	}
+}
+
+func renderSummary(tmpl string, fields map[string]any, fallback string) string {
+	if strings.TrimSpace(tmpl) == "" {
+		return fallback
+	}
+	rendered := templatePattern.ReplaceAllStringFunc(tmpl, func(match string) string {
+		sub := templatePattern.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return ""
+		}
+		key := sub[1]
+		if key == "slug" {
+			return fallback
+		}
+		if v, ok := fields[key]; ok && v != nil {
+			return fmt.Sprint(v)
+		}
+		return ""
+	})
+	rendered = strings.TrimSpace(rendered)
+	if rendered == "" {
+		return fallback
+	}
+	return rendered
+}
+
+func cleanSlash(p string) string {
+	p = strings.ReplaceAll(p, "\\", "/")
+	p = strings.Trim(path.Clean(p), "/")
+	if p == "." {
+		return ""
+	}
+	return p
+}
