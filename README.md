@@ -6,7 +6,7 @@ A lightweight, standalone Go single-binary CMS designed for static sites and the
 - Stores content as Markdown + YAML front matter files (`LocalGitStore`) with automatic local Git commits and optional remote `git push`.
 - Embeds pure-Go SQLite (`modernc.org/sqlite`, zero CGO) for **email magic-link + Passkey (WebAuthn) authentication** and **draft → preview → publish** workflows.
 - Runs any configured build command on publish/draft-preview (e.g. `udone build`).
-- Embeds a zero-dependency admin UI directly in the Go binary — no Node.js, external database, or Docker required.
+- Embeds an admin UI built with [Udone](https://udone.dev) (browser-native CommonMark/GFM preview via `marked` + `DOMPurify`) directly in the Go binary — no Deno, Node.js, external database, or Docker required.
 
 ## Quick start
 
@@ -63,7 +63,8 @@ Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated dr
 - `internal/auth` — Magic-link tokens, sessions, rate limiting, SMTP/Log mailers, and WebAuthn Passkeys.
 - `internal/store` — Front matter codec, `DraftStore`, and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
 - `internal/server` — JSON API, CSRF guard, session middleware, embedded admin UI, `/preview/`, and `/draft-preview/`.
-- `internal/ui` — Zero-dependency static admin UI embedded into the binary via `go:embed`.
+- `web/` — Strict TypeScript + semantic CSS admin UI (`marked` + `DOMPurify` in-browser preview), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
+- `internal/ui` — Built admin UI assets embedded into the binary via `go:embed`.
 - `cmd/udone-cms` — CLI entrypoint with graceful shutdown.
 
 See [docs/design-system.md](./docs/design-system.md) for the admin UI stylesheet architecture (`@layer` + `:root` design tokens, no Tailwind).

@@ -1,0 +1,25 @@
+{
+  "lock": "8015ad5549427b72",
+  "imports": {
+    "dompurify": "dompurify@3.5.2/dist/purify.es.mjs",
+    "marked": "marked@18.4.2/lib/marked.esm.js"
+  },
+  "integrity": {
+    "dompurify@3.5.2/dist/purify.es.mjs": "sha384-IKZnl91E4h2+QhvAFw90/iYDHYwY9tq+ig1GqpaZWFCMogZt9LTwLeIESRPYG0+W",
+    "marked@18.4.2/lib/marked.esm.js": "sha384-G9vf2OJs+NWDWZ4bS4CIQNQ/PYAnbRS6rORPEHsHDvhcgK71FgSrCLcfYGhzzF44"
+  },
+  "production": {
+    "imports": {
+      "dompurify": "dompurify@3.5.2/dist/purify.es.mjs",
+      "marked": "marked@18.4.2/lib/marked.esm.js"
+    },
+    "integrity": {
+      "dompurify@3.5.2/dist/purify.es.mjs": "sha384-IKZnl91E4h2+QhvAFw90/iYDHYwY9tq+ig1GqpaZWFCMogZt9LTwLeIESRPYG0+W",
+      "marked@18.4.2/lib/marked.esm.js": "sha384-G9vf2OJs+NWDWZ4bS4CIQNQ/PYAnbRS6rORPEHsHDvhcgK71FgSrCLcfYGhzzF44"
+    },
+    "preload": [
+      "dompurify@3.5.2/dist/purify.es.mjs",
+      "marked@18.4.2/lib/marked.esm.js"
+    ]
+  }
+}

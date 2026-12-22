@@ -848,7 +848,7 @@ function renderField(
           return;
         }
         outlinePanel.replaceChildren(
-          ...headings.map((h) =>
+          ...headings.map((h, idx) =>
             el(
               "button",
               {
@@ -861,7 +861,7 @@ function renderField(
                   const totalLen = Math.max(1, textarea.value.length);
                   textarea.scrollTop = Math.round((h.offset / totalLen) * maxScroll);
                   if (mode !== "edit") {
-                    const targetEl = preview.querySelector(`[data-line="${h.line}"]`);
+                    const targetEl = preview.querySelectorAll("h1, h2, h3, h4")[idx];
                     if (targetEl instanceof HTMLElement) {
                       targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
                     }
@@ -943,14 +943,14 @@ function renderField(
       const cheatsheet = el(
         "div",
         { class: "md-cheatsheet", hidden: true },
-        el("code", {}, "```ts:app.ts"),
-        " Code block with filename  ·  ",
-        el("code", {}, ":::message"),
-        " Callout  ·  ",
-        el("code", {}, ":::message alert"),
-        " Alert  ·  ",
-        el("code", {}, ":::details Summary"),
-        " Accordion  ·  ",
+        el("code", {}, "```ts"),
+        " Code block  ·  ",
+        el("code", {}, "~~text~~"),
+        " Strikethrough  ·  ",
+        el("code", {}, "- [ ] task"),
+        " Checklist  ·  ",
+        el("code", {}, "> quote"),
+        " Quote  ·  ",
         el("code", {}, "| A | B |"),
         " Table  ·  ",
         el("code", {}, "Ctrl+P"),
@@ -991,13 +991,23 @@ function renderField(
         el("button", {
           type: "button",
           class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("~~", "~~", "strikethrough"),
+        }, "Strike"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
           onClick: () => applyEdit("`", "`", "code"),
         }, "Code"),
         el("button", {
           type: "button",
           class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("```ts:example.ts\n", "\n```", "// code"),
+          onClick: () => applyEdit("```ts\n", "\n```", "// code"),
         }, "Code Block"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("> ", "", "Quote"),
+        }, "Quote"),
         el("button", {
           type: "button",
           class: "btn-ghost md-format-btn",
@@ -1011,18 +1021,8 @@ function renderField(
         el("button", {
           type: "button",
           class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit(":::message\n", "\n:::", "Note"),
-        }, "Message"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit(":::message alert\n", "\n:::", "Important notice"),
-        }, "Alert"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit(":::details Summary\n", "\n:::", "Hidden content"),
-        }, "Details"),
+          onClick: () => applyEdit("- [ ] ", "", "Task"),
+        }, "Checklist"),
         el("button", {
           type: "button",
           class: "btn-ghost md-format-btn",

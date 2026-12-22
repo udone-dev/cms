@@ -24,15 +24,15 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
     steps:
       - uses: actions/checkout@v5
-      - uses: denoland/setup-deno@v2
+      - uses: actions/cache@v4
         with:
-          deno-version: v2.x
-      - run: deno task fmt:check
-      - run: deno task lint
-      - run: deno task check
-      - run: deno task test
+          path: |
+            ~/.udone
+            ~/.cache/udone
+          key: udone-0.6.0-${{ runner.os }}-${{ runner.arch }}
+      - run: curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.6.0 sh
+      - run: ~/.udone/bin/udone check web
+      - run: ~/.udone/bin/udone test web
+      - run: ~/.udone/bin/udone build -out internal/ui/assets web

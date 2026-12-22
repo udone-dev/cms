@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "dompurify": "^3.2.0",
+    "marked": "^18.0.0"
+  }
+}

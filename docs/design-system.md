@@ -1,6 +1,6 @@
 # Design System
 
-`udone-cms` uses **one shared semantic stylesheet** ([`internal/ui/assets/app.css`](../internal/ui/assets/app.css)) structured with **CSS Cascade Layers** and **`:root` design tokens**.
+`udone-cms` uses **one shared semantic stylesheet** ([`web/src/app.css`](../web/src/app.css), built into `internal/ui/assets/` via `udone build`) structured with **CSS Cascade Layers** and **`:root` design tokens**.
 
 ## Decision: No Tailwind / No Utility CSS Framework
 

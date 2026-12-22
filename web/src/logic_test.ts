@@ -1,4 +1,5 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { test } from "udone:test";
+import { assertEquals, assertRejects } from "./test_assert.ts";
 import {
   ApiClient,
   ApiError,
@@ -54,7 +55,7 @@ class FakeTransport implements Transport {
   }
 }
 
-Deno.test("base64url helpers round-trip arbitrary bytes", () => {
+test("base64url helpers round-trip arbitrary bytes", () => {
   const input = new Uint8Array([0, 1, 250, 251, 252, 253, 254, 255]);
 
   const encoded = bytesToBase64url(input);
@@ -63,7 +64,7 @@ Deno.test("base64url helpers round-trip arbitrary bytes", () => {
   assertEquals(decoded, input);
 });
 
-Deno.test("renderSummaryTemplate formats fields and falls back when empty", () => {
+test("renderSummaryTemplate formats fields and falls back when empty", () => {
   const cases = [
     {
       tmpl: "{{date}} — {{title}}",
@@ -92,7 +93,7 @@ Deno.test("renderSummaryTemplate formats fields and falls back when empty", () =
   }
 });
 
-Deno.test("normalizeDateInput formats date-only picker values", () => {
+test("normalizeDateInput formats date-only picker values", () => {
   const cases = [
     { value: "2026.11.12", dateOnly: true, expected: "2026-11-12" },
     { value: "2026/12/05", dateOnly: true, expected: "2026-12-05" },
@@ -108,7 +109,7 @@ Deno.test("normalizeDateInput formats date-only picker values", () => {
   }
 });
 
-Deno.test("getCollectionLocales orders default locale first", () => {
+test("getCollectionLocales orders default locale first", () => {
   const schema: Schema = {
     i18n: { locales: ["en", "ja"], defaultLocale: "ja" },
     collections: [],
@@ -134,84 +135,74 @@ Deno.test("getCollectionLocales orders default locale first", () => {
   assertEquals(getCollectionLocales(plainCol, schema), ["default"]);
 });
 
-Deno.test("renderMarkdownPreview escapes HTML across paragraphs, headings, and lists", () => {
-  const raw = [
-    "# Title <script>alert(1)</script>",
-    "<script>alert(1)</script> **bold** *italic* ~~old~~ `**code**` [site](https://foalk.co.jp)",
-    "![logo](/uploads/logo.png)",
-    "> Quote line",
-    "- First\n- Second",
-    "1. One\n2. Two",
-    "---",
-  ].join("\n\n");
-
-  const html = renderMarkdownPreview(raw);
-
-  assertEquals(
-    html,
-    '<h1 data-line="0">Title &lt;script&gt;alert(1)&lt;/script&gt;</h1><p data-line="2">&lt;script&gt;alert(1)&lt;/script&gt; <strong>bold</strong> <em>italic</em> <del>old</del> <code>**code**</code> <a href="https://foalk.co.jp" target="_blank" rel="noopener">site</a></p><p data-line="4"><img src="/uploads/logo.png" alt="logo" /></p><blockquote data-line="6">Quote line</blockquote><ul data-line="8"><li>First</li><li>Second</li></ul><ol data-line="11"><li>One</li><li>Two</li></ol><hr data-line="14" />',
-  );
-});
-
-Deno.test("renderMarkdownPreview renders fenced code blocks with optional filenames", () => {
-  const raw = [
-    "```ts:app.ts",
-    "const x = '<tag>'; // **not bold**",
-    "```",
+test("renderMarkdownPreview renders CommonMark headings, lists, and fenced code blocks", () => {
+  const md = [
+    "# Title",
     "",
-    "```",
-    "plain",
+    "- First",
+    "- Second",
+    "",
+    "```ts",
+    "const x = 1;",
     "```",
   ].join("\n");
 
-  const html = renderMarkdownPreview(raw);
+  const html = renderMarkdownPreview(md);
 
-  assertEquals(
-    html,
-    '<div class="md-code-block" data-line="0"><div class="md-code-filename">app.ts</div><pre><code>const x = \'&lt;tag&gt;\'; // **not bold**</code></pre></div><div class="md-code-block" data-line="4"><pre><code>plain</code></pre></div>',
-  );
+  if (!html.includes("<h1>Title</h1>")) {
+    throw new Error(`missing heading in ${html}`);
+  }
+  if (!html.includes("<ul>") || !html.includes("<li>First</li>")) {
+    throw new Error(`missing list in ${html}`);
+  }
+  if (!html.includes('<code class="language-ts">const x = 1;')) {
+    throw new Error(`missing code block in ${html}`);
+  }
 });
 
-Deno.test("renderMarkdownPreview renders Zenn message, alert, and details containers", () => {
-  const raw = [
-    ":::message",
-    "Info note",
-    ":::",
+test("renderMarkdownPreview renders GFM tables, strikethrough, and task lists", () => {
+  const md = [
+    "~~old~~",
     "",
-    ":::message alert",
-    "Warning note",
-    ":::",
+    "- [x] done",
+    "- [ ] todo",
     "",
-    ":::details More <b>info</b>",
-    "Hidden body",
-    ":::",
-  ].join("\n");
-
-  const html = renderMarkdownPreview(raw);
-
-  assertEquals(
-    html,
-    '<aside class="md-callout md-callout-info" data-line="0"><p data-line="1">Info note</p></aside><aside class="md-callout md-callout-alert" data-line="4"><p data-line="5">Warning note</p></aside><details class="md-details" data-line="8"><summary>More &lt;b&gt;info&lt;/b&gt;</summary><div class="md-details-body"><p data-line="9">Hidden body</p></div></details>',
-  );
-});
-
-Deno.test("renderMarkdownPreview renders pipe tables with escaped cells", () => {
-  const raw = [
     "| Name | Role |",
     "| --- | --- |",
-    "| Alice | **Admin** |",
-    "| <Bob> | Editor |",
+    "| Alice | Admin |",
   ].join("\n");
 
-  const html = renderMarkdownPreview(raw);
+  const html = renderMarkdownPreview(md);
 
-  assertEquals(
-    html,
-    '<div class="md-table-wrap" data-line="0"><table class="md-table"><thead><tr><th>Name</th><th>Role</th></tr></thead><tbody><tr><td>Alice</td><td><strong>Admin</strong></td></tr><tr><td>&lt;Bob&gt;</td><td>Editor</td></tr></tbody></table></div>',
-  );
+  if (!html.includes("<del>old</del>")) {
+    throw new Error(`missing strikethrough in ${html}`);
+  }
+  if (!html.includes('type="checkbox"') || !html.includes("checked")) {
+    throw new Error(`missing task list in ${html}`);
+  }
+  if (!html.includes("<table>") || !html.includes("<td>Alice</td>")) {
+    throw new Error(`missing table in ${html}`);
+  }
 });
 
-Deno.test("extractMarkdownHeadings collects headings and ignores fenced code blocks", () => {
+test("renderMarkdownPreview strips unsafe HTML and javascript links", () => {
+  const md = "Hello <script>alert(1)</script> <img src=x onerror=alert(2)> [click](javascript:alert(3))";
+
+  const html = renderMarkdownPreview(md);
+
+  if (!html.includes("Hello")) {
+    throw new Error(`missing safe text in ${html}`);
+  }
+  if (
+    html.includes("<script") ||
+    html.includes("onerror") ||
+    html.toLowerCase().includes("javascript:")
+  ) {
+    throw new Error(`unsafe HTML remained in ${html}`);
+  }
+});
+
+test("extractMarkdownHeadings collects headings and ignores fenced code blocks", () => {
   const md = [
     "# Intro",
     "```bash",
@@ -230,7 +221,7 @@ Deno.test("extractMarkdownHeadings collects headings and ignores fenced code blo
   ]);
 });
 
-Deno.test("estimateReadingMinutes computes reading duration from character count", () => {
+test("estimateReadingMinutes computes reading duration from character count", () => {
   const cases = [
     { text: "", expected: 0 },
     { text: "   ", expected: 0 },
@@ -245,40 +236,12 @@ Deno.test("estimateReadingMinutes computes reading duration from character count
   }
 });
 
-Deno.test("computeSyncedScrollTop maps source scroll ratio and handles non-scrollable panes", () => {
+test("computeSyncedScrollTop maps source scroll ratio and handles non-scrollable panes", () => {
   const cases = [
-    {
-      scrollTop: 0,
-      srcH: 1000,
-      srcC: 400,
-      dstH: 1600,
-      dstC: 400,
-      expected: 0,
-    },
-    {
-      scrollTop: 300,
-      srcH: 1000,
-      srcC: 400,
-      dstH: 1600,
-      dstC: 400,
-      expected: 600,
-    },
-    {
-      scrollTop: 600,
-      srcH: 1000,
-      srcC: 400,
-      dstH: 1600,
-      dstC: 400,
-      expected: 1200,
-    },
-    {
-      scrollTop: 100,
-      srcH: 400,
-      srcC: 400,
-      dstH: 1600,
-      dstC: 400,
-      expected: 0,
-    },
+    { scrollTop: 0, srcH: 1000, srcC: 400, dstH: 1600, dstC: 400, expected: 0 },
+    { scrollTop: 300, srcH: 1000, srcC: 400, dstH: 1600, dstC: 400, expected: 600 },
+    { scrollTop: 600, srcH: 1000, srcC: 400, dstH: 1600, dstC: 400, expected: 1200 },
+    { scrollTop: 100, srcH: 400, srcC: 400, dstH: 1600, dstC: 400, expected: 0 },
   ] as const;
 
   for (const c of cases) {
@@ -288,7 +251,7 @@ Deno.test("computeSyncedScrollTop maps source scroll ratio and handles non-scrol
   }
 });
 
-Deno.test("ApiClient omits CSRF header on GET requests", async () => {
+test("ApiClient omits CSRF header on GET requests", async () => {
   const transport = new FakeTransport([{ ok: true, status: 200, text: '{"ok":true}' }]);
   const client = new ApiClient(transport);
 
@@ -298,7 +261,7 @@ Deno.test("ApiClient omits CSRF header on GET requests", async () => {
   assertEquals(transport.requests[0]?.csrfHeader, null);
 });
 
-Deno.test("ApiClient attaches CSRF header on mutating requests", async () => {
+test("ApiClient attaches CSRF header on mutating requests", async () => {
   const transport = new FakeTransport([{ ok: true, status: 200, text: '{"ok":true}' }]);
   const client = new ApiClient(transport);
 
@@ -307,7 +270,7 @@ Deno.test("ApiClient attaches CSRF header on mutating requests", async () => {
   assertEquals(transport.requests[0]?.csrfHeader, "udone-cms");
 });
 
-Deno.test("ApiClient throws ApiError with status and message on non-2xx JSON response", async () => {
+test("ApiClient throws ApiError with status and message on non-2xx JSON response", async () => {
   const transport = new FakeTransport([
     { ok: false, status: 403, text: '{"error":"missing csrf header"}' },
   ]);
@@ -322,7 +285,7 @@ Deno.test("ApiClient throws ApiError with status and message on non-2xx JSON res
   assertEquals(err.status, 403);
 });
 
-Deno.test("ApiClient falls back to raw text when error body is not JSON", async () => {
+test("ApiClient falls back to raw text when error body is not JSON", async () => {
   const transport = new FakeTransport([
     { ok: false, status: 502, text: "bad gateway" },
   ]);
@@ -337,7 +300,7 @@ Deno.test("ApiClient falls back to raw text when error body is not JSON", async 
   assertEquals(err.status, 502);
 });
 
-Deno.test("filterEntries matches summary, slug, and drafts-only flag", () => {
+test("filterEntries matches summary, slug, and drafts-only flag", () => {
   const entries: readonly EntrySummary[] = [
     { slug: "2026-12-23-launch", summary: "Launch post", hasDraft: true },
     { slug: "2026-11-12-founded", summary: "FOALK founded", hasDraft: false },
@@ -361,7 +324,7 @@ Deno.test("filterEntries matches summary, slug, and drafts-only flag", () => {
   }
 });
 
-Deno.test("insertAtCursor inserts and replaces text with updated caret position", () => {
+test("insertAtCursor inserts and replaces text with updated caret position", () => {
   const cases = [
     {
       text: "Hello world",
@@ -386,7 +349,7 @@ Deno.test("insertAtCursor inserts and replaces text with updated caret position"
   }
 });
 
-Deno.test("getLocaleStatus prioritizes draft over published and defaults to missing", () => {
+test("getLocaleStatus prioritizes draft over published and defaults to missing", () => {
   const cases = [
     { locale: "ja", published: ["ja"], drafted: ["ja"], expected: "draft" },
     { locale: "ja", published: ["ja"], drafted: [], expected: "published" },
@@ -400,7 +363,7 @@ Deno.test("getLocaleStatus prioritizes draft over published and defaults to miss
   }
 });
 
-Deno.test("syncDuplicateFields copies duplicate fields without mutating inputs", () => {
+test("syncDuplicateFields copies duplicate fields without mutating inputs", () => {
   const fields: readonly Field[] = [
     { name: "date", widget: "datetime", required: true, i18n: "duplicate" },
     { name: "title", widget: "string", required: true, i18n: "translate" },
@@ -417,7 +380,7 @@ Deno.test("syncDuplicateFields copies duplicate fields without mutating inputs",
   assertEquals(input.en.date, "2026-01-01");
 });
 
-Deno.test("wrapSelection wraps selection or inserts placeholder", () => {
+test("wrapSelection wraps selection or inserts placeholder", () => {
   const cases = [
     {
       text: "Hello world",
@@ -446,6 +409,6 @@ Deno.test("wrapSelection wraps selection or inserts placeholder", () => {
   }
 });
 
-Deno.test("countChars counts Unicode code points accurately", () => {
+test("countChars counts Unicode code points accurately", () => {
   assertEquals(countChars("FOALK 日本語🚀"), 10);
 });
