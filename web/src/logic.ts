@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import type { Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
+import type { Collection, EntrySummary, Field, LocaleStatus, Schema, SchemaI18n } from "./types.ts";
 
 export interface TransportResponse {
   readonly ok: boolean;
@@ -299,6 +299,52 @@ export function swapCompareLocales(pair: LocalePair): LocalePair {
     return pair;
   }
   return { activeLocale: pair.compareLocale, compareLocale: pair.activeLocale };
+}
+
+export function buildEntryFilePath(
+  col: Collection,
+  slug: string,
+  activeLocale: string,
+  i18n?: SchemaI18n,
+): string {
+  const cleanSlug = slug.trim();
+  if (cleanSlug === "") return "";
+  const folder = col.folder.replace(/^\/+|\/+$/g, "");
+  if (!col.i18n) return `${folder}/${cleanSlug}.md`;
+  if (i18n?.structure === "multiple_files") {
+    return `${folder}/${cleanSlug}.${activeLocale}.md`;
+  }
+  return `${folder}/${activeLocale}/${cleanSlug}.md`;
+}
+
+export function buildEntryPublicUrl(
+  baseUrl: string,
+  col: Collection,
+  slug: string,
+  activeLocale: string,
+  defaultLocale?: string,
+): string | null {
+  const base = baseUrl.trim().replace(/\/+$/, "");
+  const cleanSlug = slug.trim();
+  if (base === "" || cleanSlug === "") return null;
+
+  if (col.previewPath && col.previewPath.trim() !== "") {
+    const expanded = col.previewPath
+      .trim()
+      .replaceAll("{{slug}}", cleanSlug)
+      .replaceAll("{{locale}}", activeLocale)
+      .replaceAll("{{collection}}", col.name);
+    const normalizedPath = expanded.startsWith("/") ? expanded : `/${expanded}`;
+    return `${base}${normalizedPath}`;
+  }
+
+  const localePrefix = col.i18n && defaultLocale !== undefined && activeLocale !== defaultLocale
+    ? `/${activeLocale}`
+    : "";
+  if (cleanSlug === "index") {
+    return `${base}${localePrefix}/`;
+  }
+  return `${base}${localePrefix}/${col.name}/${cleanSlug}/`;
 }
 
 export function syncDuplicateFields(

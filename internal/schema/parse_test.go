@@ -22,6 +22,7 @@ backend:
 i18n:
   structure: multiple_folders
   locales: [ja, en]
+site_url: https://foalk.co.jp
 media_folder: src/content/uploads
 public_folder: /uploads
 collections:
@@ -32,6 +33,7 @@ collections:
     create: false
     delete: false
     slug: index
+    preview_path: /{{locale}}/
     summary: "{{title}}"
     fields:
       - { name: title, label: Title, widget: string, i18n: true }
@@ -53,6 +55,7 @@ collections:
 			check: func(t *testing.T, s *Schema) {
 				assert.Equal(t, "ja", s.I18n.DefaultLocale)
 				assert.Equal(t, []string{"ja", "en"}, s.I18n.Locales)
+				assert.Equal(t, "https://foalk.co.jp", s.SiteURL)
 				assert.Equal(t, "src/content/uploads", s.MediaFolder)
 				assert.Equal(t, "/uploads", s.PublicFolder)
 
@@ -61,6 +64,7 @@ collections:
 				assert.False(t, col.Create)
 				assert.False(t, col.Delete)
 				assert.True(t, col.I18n)
+				assert.Equal(t, "/{{locale}}/", col.PreviewPath)
 				require.Len(t, col.Fields, 4)
 
 				assert.Equal(t, "translate", col.Fields[0].I18n)

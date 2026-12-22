@@ -94,11 +94,17 @@
               <select id="locale-select" class="topbar-select" aria-label="Editing locale"></select>
               <button id="compare-toggle-btn" class="btn-ghost topbar-icon-btn" type="button" aria-pressed="false">Compare</button>
             </div>
-            <button id="delete-entry-btn" class="btn-ghost btn-danger" type="button" hidden>Delete</button>
-            <button id="discard-draft-btn" class="btn-ghost btn-danger" type="button" hidden>Discard</button>
+            <span id="topbar-sep" class="topbar-sep" aria-hidden="true" hidden></span>
             <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
-            <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview Draft</button>
+            <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview</button>
             <button id="save-btn" class="btn-primary" type="button" disabled>Publish</button>
+            <details id="more-menu" class="more-menu" hidden>
+              <summary class="btn-icon more-menu-trigger" aria-label="More actions" title="More actions">···</summary>
+              <div class="more-menu-popover" role="menu">
+                <button id="discard-draft-btn" class="menu-item menu-danger" type="button" role="menuitem" hidden>Discard draft</button>
+                <button id="delete-entry-btn" class="menu-item menu-danger" type="button" role="menuitem" hidden>Delete entry</button>
+              </div>
+            </details>
           </div>
         </header>
         <div id="status-banner" class="status-banner" hidden></div>
@@ -107,7 +113,7 @@
             <h1 id="entry-title">Loading…</h1>
             <span id="entry-badge" class="badge" hidden></span>
           </div>
-          <p id="entry-meta" class="muted"></p>
+          <div id="entry-meta" class="entry-meta-bar"></div>
         </section>
         <form id="editor-form" class="editor-form" novalidate></form>
       </main>

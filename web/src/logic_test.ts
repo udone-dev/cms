@@ -4,6 +4,8 @@ import {
   ApiClient,
   ApiError,
   base64urlToBytes,
+  buildEntryFilePath,
+  buildEntryPublicUrl,
   bytesToBase64url,
   chooseDefaultCompareLocale,
   computeSyncedScrollTop,
@@ -439,6 +441,126 @@ test("swapCompareLocales swaps active and compare locales when comparing", () =>
     swapCompareLocales({ activeLocale: "ja", compareLocale: null }),
     { activeLocale: "ja", compareLocale: null },
   );
+});
+
+test("buildEntryFilePath resolves non-i18n, multiple_folders, and multiple_files paths", () => {
+  const i18nCol: Collection = {
+    name: "company",
+    folder: "src/content/company",
+    i18n: true,
+    create: false,
+    delete: false,
+    fields: [],
+  };
+  const plainCol: Collection = {
+    name: "posts",
+    folder: "/content/posts/",
+    i18n: false,
+    create: true,
+    delete: true,
+    fields: [],
+  };
+  const cases = [
+    {
+      col: plainCol,
+      slug: "hello",
+      locale: "default",
+      i18n: undefined,
+      expected: "content/posts/hello.md",
+    },
+    {
+      col: i18nCol,
+      slug: "index",
+      locale: "ja",
+      i18n: { structure: "multiple_folders" },
+      expected: "src/content/company/ja/index.md",
+    },
+    {
+      col: i18nCol,
+      slug: "index",
+      locale: "en",
+      i18n: { structure: "multiple_files" },
+      expected: "src/content/company/index.en.md",
+    },
+  ] as const;
+
+  for (const c of cases) {
+    assertEquals(buildEntryFilePath(c.col, c.slug, c.locale, c.i18n), c.expected);
+  }
+});
+
+test("buildEntryPublicUrl formats default, localized, and custom preview paths", () => {
+  const company: Collection = {
+    name: "company",
+    folder: "src/content/company",
+    i18n: true,
+    create: false,
+    delete: false,
+    fields: [],
+  };
+  const news: Collection = {
+    name: "news",
+    folder: "src/content/news",
+    i18n: true,
+    create: true,
+    delete: true,
+    fields: [],
+  };
+  const custom: Collection = {
+    name: "blog",
+    folder: "src/content/blog",
+    i18n: true,
+    create: true,
+    delete: true,
+    previewPath: "{{locale}}/articles/{{slug}}",
+    fields: [],
+  };
+  const cases = [
+    {
+      base: "https://foalk.co.jp/",
+      col: company,
+      slug: "index",
+      locale: "ja",
+      def: "ja",
+      expected: "https://foalk.co.jp/",
+    },
+    {
+      base: "https://foalk.co.jp",
+      col: company,
+      slug: "index",
+      locale: "en",
+      def: "ja",
+      expected: "https://foalk.co.jp/en/",
+    },
+    {
+      base: "https://foalk.co.jp",
+      col: news,
+      slug: "launch",
+      locale: "en",
+      def: "ja",
+      expected: "https://foalk.co.jp/en/news/launch/",
+    },
+    {
+      base: "https://foalk.co.jp",
+      col: custom,
+      slug: "post-1",
+      locale: "ja",
+      def: "ja",
+      expected: "https://foalk.co.jp/ja/articles/post-1",
+    },
+    {
+      base: "",
+      col: company,
+      slug: "index",
+      locale: "ja",
+      def: "ja",
+      expected: null,
+    },
+  ] as const;
+
+  for (const c of cases) {
+    assertEquals(buildEntryPublicUrl(c.base, c.col, c.slug, c.locale, c.def), c.expected);
+  }
 });
 
 test("syncDuplicateFields copies duplicate fields without mutating inputs", () => {

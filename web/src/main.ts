@@ -1,6 +1,8 @@
 import {
   ApiClient,
   base64urlToBytes,
+  buildEntryFilePath,
+  buildEntryPublicUrl,
   bytesToBase64url,
   chooseDefaultCompareLocale,
   computeSyncedScrollTop,
@@ -46,6 +48,7 @@ interface AppState {
   draftsEnabled: boolean;
   draftPreviewEnabled: boolean;
   previewEnabled: boolean;
+  previewUrl: string;
   authEnabled: boolean;
   user: UserInfo | null;
   locales: readonly string[];
@@ -71,6 +74,7 @@ const state: AppState = {
   draftsEnabled: false,
   draftPreviewEnabled: false,
   previewEnabled: false,
+  previewUrl: "",
   authEnabled: false,
   user: null,
   locales: [],
@@ -126,6 +130,8 @@ const els = {
   i18nControls: requireElement<HTMLElement>("i18n-controls"),
   localeSelect: requireElement<HTMLSelectElement>("locale-select"),
   compareToggleBtn: requireElement<HTMLButtonElement>("compare-toggle-btn"),
+  topbarSep: requireElement<HTMLElement>("topbar-sep"),
+  moreMenu: requireElement<HTMLDetailsElement>("more-menu"),
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
   saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
@@ -241,6 +247,7 @@ async function init(): Promise<void> {
     state.previewEnabled = health.preview;
     state.draftsEnabled = health.drafts;
     state.draftPreviewEnabled = health.draftPreview;
+    state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
     els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
 
@@ -499,7 +506,9 @@ async function selectCollection(name: string): Promise<void> {
     els.saveDraftBtn.hidden = true;
     els.previewDraftBtn.hidden = true;
     els.discardDraftBtn.hidden = true;
+    els.moreMenu.hidden = true;
     els.i18nControls.hidden = true;
+    els.topbarSep.hidden = true;
     els.topbarTitle.textContent = col.label || col.name;
     els.form.replaceChildren();
   }
@@ -600,9 +609,11 @@ function startNewEntry(): void {
 function renderLocaleTabs(): void {
   if (state.locales.length <= 1) {
     els.i18nControls.hidden = true;
+    els.topbarSep.hidden = true;
     return;
   }
   els.i18nControls.hidden = false;
+  els.topbarSep.hidden = false;
 
   const statusSymbol = (s: string): string => {
     if (s === "published") return "●";
@@ -754,6 +765,8 @@ function updateBadgesAndActions(): void {
   els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
   els.discardDraftBtn.hidden = !activeIsDraft || state.isNew;
+  els.moreMenu.hidden = els.discardDraftBtn.hidden && els.deleteEntryBtn.hidden;
+  els.moreMenu.open = false;
   els.saveBtn.textContent = state.locales.length > 1
     ? `Publish ${state.activeLocale.toUpperCase()}`
     : "Publish";
@@ -775,6 +788,91 @@ function updateBadgesAndActions(): void {
   }
 }
 
+function copyText(text: string, btn: HTMLButtonElement): void {
+  if (!navigator.clipboard) return;
+  void navigator.clipboard.writeText(text).then(() => {
+    const original = btn.textContent;
+    btn.textContent = "Copied";
+    globalThis.setTimeout(() => {
+      btn.textContent = original;
+    }, 1200);
+  });
+}
+
+function renderEntryMeta(col: Collection, slug: string): void {
+  const idText = slug !== "" ? `${col.name}/${slug}` : `${col.name}/(auto)`;
+  const filePath = buildEntryFilePath(col, slug, state.activeLocale, state.schema?.i18n);
+  const baseUrl = state.schema?.siteUrl || (state.previewEnabled ? state.previewUrl : "");
+  const publicUrl = buildEntryPublicUrl(
+    baseUrl,
+    col,
+    slug,
+    state.activeLocale,
+    state.schema?.i18n?.defaultLocale ?? state.locales[0],
+  );
+
+  const items: HTMLElement[] = [
+    el(
+      "div",
+      { class: "meta-item" },
+      el("span", { class: "meta-key" }, "ID"),
+      el("code", { class: "meta-code" }, idText),
+      slug !== ""
+        ? el(
+          "button",
+          {
+            type: "button",
+            class: "meta-copy-btn",
+            onClick: (e) => copyText(idText, e.currentTarget as HTMLButtonElement),
+          },
+          "Copy",
+        )
+        : null,
+    ),
+  ];
+
+  if (filePath !== "") {
+    items.push(
+      el(
+        "div",
+        { class: "meta-item" },
+        el("span", { class: "meta-key" }, "File"),
+        el("code", { class: "meta-code" }, filePath),
+      ),
+    );
+  }
+
+  if (publicUrl !== null) {
+    items.push(
+      el(
+        "div",
+        { class: "meta-item" },
+        el("span", { class: "meta-key" }, "URL"),
+        state.isNew
+          ? el("code", { class: "meta-code" }, `${publicUrl} (after publish)`)
+          : el(
+            "a",
+            { class: "meta-link", href: publicUrl, target: "_blank", rel: "noopener" },
+            `${publicUrl} ↗`,
+          ),
+        !state.isNew
+          ? el(
+            "button",
+            {
+              type: "button",
+              class: "meta-copy-btn",
+              onClick: (e) => copyText(publicUrl, e.currentTarget as HTMLButtonElement),
+            },
+            "Copy",
+          )
+          : null,
+      ),
+    );
+  }
+
+  els.entryMeta.replaceChildren(...items);
+}
+
 function renderEditor(): void {
   const col = state.collection;
   if (col === null) return;
@@ -783,7 +881,7 @@ function renderEditor(): void {
   const heading = toStringValue(doc.title) || state.slug || col.name;
   els.entryTitle.textContent = heading;
   els.topbarTitle.textContent = heading;
-  els.entryMeta.textContent = `${col.name} / ${state.slug ?? ""} (${state.activeLocale})`;
+  renderEntryMeta(col, state.slug ?? "");
   els.saveBtn.disabled = false;
   updateBadgesAndActions();
 
@@ -1790,6 +1888,7 @@ els.compareToggleBtn.addEventListener("click", () => {
   renderEditor();
 });
 els.deleteEntryBtn.addEventListener("click", () => {
+  els.moreMenu.open = false;
   void deleteCurrentEntry();
 });
 els.saveDraftBtn.addEventListener("click", () => {
@@ -1799,7 +1898,13 @@ els.previewDraftBtn.addEventListener("click", () => {
   void previewDraft();
 });
 els.discardDraftBtn.addEventListener("click", () => {
+  els.moreMenu.open = false;
   void discardDraft();
+});
+document.addEventListener("click", (e) => {
+  if (els.moreMenu.open && e.target instanceof Node && !els.moreMenu.contains(e.target)) {
+    els.moreMenu.open = false;
+  }
 });
 els.saveBtn.addEventListener("click", () => {
   void publishCurrent();

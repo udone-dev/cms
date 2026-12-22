@@ -25,6 +25,7 @@ var ErrValidation = errors.New("schema: validation failed")
 type Schema struct {
 	Backend      Backend      `json:"backend"`
 	I18n         I18n         `json:"i18n"`
+	SiteURL      string       `json:"siteUrl,omitempty"`
 	MediaFolder  string       `json:"mediaFolder,omitempty"`
 	PublicFolder string       `json:"publicFolder,omitempty"`
 	Collections  []Collection `json:"collections"`
@@ -54,6 +55,7 @@ type Collection struct {
 	Create         bool     `json:"create"`
 	Delete         bool     `json:"delete"`
 	Slug           string   `json:"slug,omitempty"`
+	PreviewPath    string   `json:"previewPath,omitempty"`
 	Summary        string   `json:"summary,omitempty"`
 	SortableFields []string `json:"sortableFields,omitempty"`
 	Fields         []Field  `json:"fields"`
@@ -131,6 +133,7 @@ var supportedWidgets = []string{
 type rawConfig struct {
 	Backend      rawBackend      `yaml:"backend"`
 	I18n         rawI18n         `yaml:"i18n"`
+	SiteURL      string          `yaml:"site_url"`
 	MediaFolder  string          `yaml:"media_folder"`
 	PublicFolder string          `yaml:"public_folder"`
 	Collections  []rawCollection `yaml:"collections"`
@@ -157,6 +160,7 @@ type rawCollection struct {
 	Create         *bool      `yaml:"create"`
 	Delete         *bool      `yaml:"delete"`
 	Slug           string     `yaml:"slug"`
+	PreviewPath    string     `yaml:"preview_path"`
 	Summary        string     `yaml:"summary"`
 	SortableFields []string   `yaml:"sortable_fields"`
 	Fields         []rawField `yaml:"fields"`
@@ -233,6 +237,7 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 			Create:         create,
 			Delete:         del,
 			Slug:           rc.Slug,
+			PreviewPath:    strings.TrimSpace(rc.PreviewPath),
 			Summary:        rc.Summary,
 			SortableFields: rc.SortableFields,
 			Fields:         fields,
@@ -246,6 +251,7 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 			Branch: raw.Backend.Branch,
 		},
 		I18n:         i18n,
+		SiteURL:      strings.TrimSpace(raw.SiteURL),
 		MediaFolder:  raw.MediaFolder,
 		PublicFolder: raw.PublicFolder,
 		Collections:  collections,

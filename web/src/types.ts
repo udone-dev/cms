@@ -46,6 +46,7 @@ export interface Collection {
   readonly create: boolean;
   readonly delete: boolean;
   readonly slug?: string;
+  readonly previewPath?: string;
   readonly summary?: string;
   readonly sortableFields?: readonly string[];
   readonly fields: readonly Field[];
@@ -53,6 +54,7 @@ export interface Collection {
 
 export interface Schema {
   readonly i18n?: SchemaI18n;
+  readonly siteUrl?: string;
   readonly mediaFolder?: string;
   readonly publicFolder?: string;
   readonly collections: readonly Collection[];
