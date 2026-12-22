@@ -84,13 +84,19 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-The workflow builds `CGO_ENABLED=0` binaries for Linux, macOS, and Windows (`amd64` and `arm64`) with `SHA256SUMS`, smoke-tests them on all three operating systems, and publishes a GitHub Release using the matching section from [`CHANGELOG.md`](./CHANGELOG.md).
+The workflow builds `CGO_ENABLED=0` binaries for Linux, macOS, and Windows (`amd64` and `arm64`) with `SHA256SUMS` and build provenance attestations, smoke-tests them on all three operating systems, and publishes a GitHub Release using the matching section from [`CHANGELOG.md`](./CHANGELOG.md).
+
+Released versions can also be installed directly with Go or downloaded from [GitHub Releases](https://github.com/udone-dev/cms/releases):
+
+```bash
+go install github.com/udone-dev/cms/cmd/udone-cms@latest
+```
 
 ## Roadmap
 
 - **Milestone 1 (done):** `config.yml` compat subset → `Schema IR`, `LocalGitStore` + auto-commit + build hook, embedded Admin UI, `/preview/`.
 - **Milestone 2 (done):** Pure-Go SQLite, email magic-link + Passkey (WebAuthn) auth, CSRF guard, isolated draft → preview → publish workflow, optional remote `git push`.
-- **Milestone 3 (in progress):** `udone-cms types` TypeScript `.d.ts` generation (done), public OSS release (MIT), optional `GitHubAPIStore` / PR review mode.
+- **Milestone 3 (in progress):** `udone-cms types` TypeScript `.d.ts` generation (done), public OSS release (MIT, done), optional `GitHubAPIStore` / PR review mode.
 
 ## License
 

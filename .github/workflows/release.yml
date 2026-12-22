@@ -1,11 +1,8 @@
 name: Release
 
-# A v* tag on a commit of main releases udone-cms: one binary per platform
-# plus SHA256SUMS as a GitHub release. Binaries are smoke-tested on Linux,
-# macOS and Windows before publishing.
-#
-# Note: actions/attest-build-provenance is omitted while udone-dev/cms is
-# private; enable it once the repository is public.
+# A v* tag on a commit of main releases udone-cms: one binary per platform,
+# SHA256SUMS, and build provenance as a GitHub release. Binaries are
+# smoke-tested on Linux, macOS and Windows before publishing.
 on:
   push:
     tags: ["v*"]
@@ -16,6 +13,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -60,6 +61,9 @@ jobs:
           done
           (cd dist && sha256sum udone-cms-* > SHA256SUMS && cat SHA256SUMS)
           ./dist/udone-cms-linux-amd64 version | grep -qx "udone-cms $version ($date)"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/udone-cms-*
       - name: Include release notes in artifact if present
         run: |
           if [ -s "$RUNNER_TEMP/notes.md" ]; then
