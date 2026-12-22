@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -40,6 +41,7 @@ type draftStore interface {
 	GetDraft(ctx context.Context, collection, slug string) (*store.Draft, error)
 	SaveDraft(ctx context.Context, collection, slug string, locales map[string]map[string]any, updatedBy string) (*store.Draft, error)
 	DeleteDraft(ctx context.Context, collection, slug string) error
+	DeleteDraftLocales(ctx context.Context, collection, slug string, locales []string) error
 	ListDraftSlugs(ctx context.Context, collection string) (map[string]bool, error)
 }
 
@@ -488,22 +490,36 @@ func (h *handler) handleGetEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
+	publishedLocales := sortedLocaleKeys(entry.Locales)
+	draftLocales := []string{}
 	resp := map[string]any{
-		"collection": entry.Collection,
-		"slug":       entry.Slug,
-		"locales":    entry.Locales,
-		"hasDraft":   false,
+		"collection":       entry.Collection,
+		"slug":             entry.Slug,
+		"locales":          entry.Locales,
+		"publishedLocales": publishedLocales,
+		"draftLocales":     draftLocales,
+		"hasDraft":         false,
 	}
 	if h.drafts != nil {
 		draft, dErr := h.drafts.GetDraft(r.Context(), col, slug)
 		if dErr == nil {
 			resp["hasDraft"] = true
 			resp["draft"] = draft
+			resp["draftLocales"] = sortedLocaleKeys(draft.Locales)
 		} else if !errors.Is(dErr, store.ErrNotFound) {
 			h.logger.Warn("get draft failed", "err", dErr)
 		}
 	}
 	h.writeJSON(w, http.StatusOK, resp)
+}
+
+func sortedLocaleKeys(m map[string]map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 type savePayload struct {
@@ -540,7 +556,7 @@ func (h *handler) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.drafts != nil {
-		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
+		if delErr := h.drafts.DeleteDraftLocales(r.Context(), col, slug, sortedLocaleKeys(payload.Locales)); delErr != nil {
 			h.logger.Warn("delete draft after update failed", "err", delErr)
 		}
 	}
@@ -594,7 +610,11 @@ func (h *handler) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	col := r.PathValue("collection")
 	slug := r.PathValue("slug")
-	if err := h.drafts.DeleteDraft(r.Context(), col, slug); err != nil {
+	var locs []string
+	if loc := strings.TrimSpace(r.URL.Query().Get("locale")); loc != "" {
+		locs = []string{loc}
+	}
+	if err := h.drafts.DeleteDraftLocales(r.Context(), col, slug, locs); err != nil {
 		h.writeError(w, err)
 		return
 	}
@@ -656,7 +676,7 @@ func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.drafts != nil {
-		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
+		if delErr := h.drafts.DeleteDraftLocales(r.Context(), col, slug, sortedLocaleKeys(locales)); delErr != nil {
 			h.logger.Warn("delete draft after publish failed", "err", delErr)
 		}
 	}

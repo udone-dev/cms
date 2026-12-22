@@ -46,6 +46,39 @@ func TestDraftStore_CRUD(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
+func TestDraftStore_PerLocaleMergeAndDelete(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	conn, err := db.Open(ctx, ":memory:")
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close()) }()
+
+	ds := NewDraftStore(conn, "site-a")
+
+	_, err = ds.SaveDraft(ctx, "posts", "launch", map[string]map[string]any{
+		"ja": {"title": "公開"},
+	}, "editor@foalk.co.jp")
+	require.NoError(t, err)
+
+	merged, err := ds.SaveDraft(ctx, "posts", "launch", map[string]map[string]any{
+		"en": {"title": "Launch"},
+	}, "editor@foalk.co.jp")
+	require.NoError(t, err)
+	assert.Equal(t, "公開", merged.Locales["ja"]["title"])
+	assert.Equal(t, "Launch", merged.Locales["en"]["title"])
+
+	require.NoError(t, ds.DeleteDraftLocales(ctx, "posts", "launch", []string{"ja"}))
+	remaining, err := ds.GetDraft(ctx, "posts", "launch")
+	require.NoError(t, err)
+	assert.NotContains(t, remaining.Locales, "ja")
+	assert.Equal(t, "Launch", remaining.Locales["en"]["title"])
+
+	require.NoError(t, ds.DeleteDraftLocales(ctx, "posts", "launch", []string{"en"}))
+	_, err = ds.GetDraft(ctx, "posts", "launch")
+	assert.ErrorIs(t, err, ErrNotFound)
+}
+
 func TestLocalGitStore_PreviewDraftIsolated(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

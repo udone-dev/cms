@@ -249,3 +249,35 @@ func TestNew_UploadMedia(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	assert.Equal(t, "/uploads/logo.png", out["url"])
 }
+
+func TestNew_PublishSingleLocalePreservesOtherDraft(t *testing.T) {
+	ds := &fakeDraftStore{
+		draft: &store.Draft{
+			Collection: "company",
+			Slug:       "index",
+			Locales: map[string]map[string]any{
+				"ja": {"title": "JA Draft"},
+				"en": {"title": "EN Draft"},
+			},
+		},
+	}
+	h, err := New(Config{
+		Schema: testServerSchema(),
+		Store:  &fakeStore{},
+		Drafts: ds,
+	})
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(
+		http.MethodPost,
+		"/api/collections/company/entries/index/publish",
+		bytes.NewBufferString(`{"locales":{"ja":{"title":"JA Published"}}}`),
+	)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotNil(t, ds.draft)
+	assert.NotContains(t, ds.draft.Locales, "ja")
+	assert.Equal(t, "EN Draft", ds.draft.Locales["en"]["title"])
+}

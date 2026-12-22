@@ -119,6 +119,23 @@ func (f *fakeDraftStore) DeleteDraft(_ context.Context, _, _ string) error {
 	return nil
 }
 
+func (f *fakeDraftStore) DeleteDraftLocales(_ context.Context, _, _ string, locales []string) error {
+	if f.err != nil {
+		return f.err
+	}
+	if len(locales) == 0 || f.draft == nil {
+		f.draft = nil
+		return nil
+	}
+	for _, loc := range locales {
+		delete(f.draft.Locales, loc)
+	}
+	if len(f.draft.Locales) == 0 {
+		f.draft = nil
+	}
+	return nil
+}
+
 func (f *fakeDraftStore) ListDraftSlugs(_ context.Context, _ string) (map[string]bool, error) {
 	if f.err != nil {
 		return nil, f.err

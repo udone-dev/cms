@@ -6,14 +6,16 @@ import {
   bytesToBase64url,
   filterEntries,
   getCollectionLocales,
+  getLocaleStatus,
   insertAtCursor,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
+  syncDuplicateFields,
   type Transport,
   type TransportResponse,
 } from "./logic.ts";
-import type { Collection, EntrySummary, Schema } from "./types.ts";
+import type { Collection, EntrySummary, Field, Schema } from "./types.ts";
 
 interface RecordedRequest {
   readonly url: string;
@@ -234,4 +236,35 @@ Deno.test("insertAtCursor inserts and replaces text with updated caret position"
 
     assertEquals(actual, c.expected);
   }
+});
+
+Deno.test("getLocaleStatus prioritizes draft over published and defaults to missing", () => {
+  const cases = [
+    { locale: "ja", published: ["ja"], drafted: ["ja"], expected: "draft" },
+    { locale: "ja", published: ["ja"], drafted: [], expected: "published" },
+    { locale: "en", published: ["ja"], drafted: [], expected: "missing" },
+  ] as const;
+
+  for (const c of cases) {
+    const actual = getLocaleStatus(c.locale, c.published, c.drafted);
+
+    assertEquals(actual, c.expected);
+  }
+});
+
+Deno.test("syncDuplicateFields copies duplicate fields without mutating inputs", () => {
+  const fields: readonly Field[] = [
+    { name: "date", widget: "datetime", required: true, i18n: "duplicate" },
+    { name: "title", widget: "string", required: true, i18n: "translate" },
+  ];
+  const input = {
+    ja: { date: "2026-12-23", title: "日本語" },
+    en: { date: "2026-01-01", title: "English" },
+  };
+
+  const synced = syncDuplicateFields(fields, input, "ja");
+
+  assertEquals(synced.en?.date, "2026-12-23");
+  assertEquals(synced.en?.title, "English");
+  assertEquals(input.en.date, "2026-01-01");
 });

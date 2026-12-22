@@ -60,9 +60,21 @@ func (d *DraftStore) GetDraft(ctx context.Context, collection, slug string) (*Dr
 	}, nil
 }
 
-// SaveDraft inserts or replaces a draft for collection/slug.
+// SaveDraft merges locales into any existing draft for collection/slug.
 func (d *DraftStore) SaveDraft(ctx context.Context, collection, slug string, locales map[string]map[string]any, updatedBy string) (*Draft, error) {
-	raw, err := json.Marshal(locales)
+	merged := make(map[string]map[string]any, len(locales))
+	if existing, err := d.GetDraft(ctx, collection, slug); err == nil {
+		for loc, doc := range existing.Locales {
+			merged[loc] = doc
+		}
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	for loc, doc := range locales {
+		merged[loc] = doc
+	}
+
+	raw, err := json.Marshal(merged)
 	if err != nil {
 		return nil, fmt.Errorf("store: encode draft json: %w", err)
 	}
@@ -78,10 +90,42 @@ func (d *DraftStore) SaveDraft(ctx context.Context, collection, slug string, loc
 	return &Draft{
 		Collection: collection,
 		Slug:       slug,
-		Locales:    locales,
+		Locales:    merged,
 		UpdatedBy:  updatedBy,
 		UpdatedAt:  now,
 	}, nil
+}
+
+// DeleteDraftLocales removes only the given locale keys from a draft, deleting the row
+// when no locales remain or when locales is empty.
+func (d *DraftStore) DeleteDraftLocales(ctx context.Context, collection, slug string, locales []string) error {
+	if len(locales) == 0 {
+		return d.DeleteDraft(ctx, collection, slug)
+	}
+	existing, err := d.GetDraft(ctx, collection, slug)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	for _, loc := range locales {
+		delete(existing.Locales, loc)
+	}
+	if len(existing.Locales) == 0 {
+		return d.DeleteDraft(ctx, collection, slug)
+	}
+	raw, err := json.Marshal(existing.Locales)
+	if err != nil {
+		return fmt.Errorf("store: encode draft json: %w", err)
+	}
+	if _, err := d.db.ExecContext(ctx, `
+		UPDATE drafts SET locales_json = ?, updated_at = ?
+		WHERE site_id = ? AND collection = ? AND slug = ?
+	`, string(raw), time.Now().Unix(), d.siteID, collection, slug); err != nil {
+		return fmt.Errorf("store: update draft locales: %w", err)
+	}
+	return nil
 }
 
 // DeleteDraft removes any draft for collection/slug.

@@ -122,6 +122,30 @@ function insertAtCursor(text, start, end, snippet) {
     cursor: safeStart + snippet.length
   };
 }
+function getLocaleStatus(locale, published, drafted) {
+  if (drafted.includes(locale)) return "draft";
+  if (published.includes(locale)) return "published";
+  return "missing";
+}
+function syncDuplicateFields(fields, localesData, sourceLocale) {
+  const source = localesData[sourceLocale];
+  const duplicateNames = fields.filter((f) => f.i18n === "duplicate").map((f) => f.name);
+  const out = {};
+  for (const [loc, doc] of Object.entries(localesData)) {
+    const cloned = structuredClone({
+      ...doc
+    });
+    if (source !== void 0 && loc !== sourceLocale) {
+      for (const name of duplicateNames) {
+        if (name in source) {
+          cloned[name] = structuredClone(source[name]);
+        }
+      }
+    }
+    out[loc] = cloned;
+  }
+  return out;
+}
 
 // src/main.ts
 var state = {
@@ -137,6 +161,9 @@ var state = {
   user: null,
   locales: [],
   activeLocale: "default",
+  publishedLocales: [],
+  draftLocales: [],
+  compareLocale: null,
   entries: [],
   searchQuery: "",
   draftsOnly: false,
@@ -173,12 +200,15 @@ var els = {
   entryBadge: requireElement("entry-badge"),
   entryMeta: requireElement("entry-meta"),
   localeTabs: requireElement("locale-tabs"),
+  compareBtn: requireElement("compare-btn"),
   deleteEntryBtn: requireElement("delete-entry-btn"),
   discardDraftBtn: requireElement("discard-draft-btn"),
   saveDraftBtn: requireElement("save-draft-btn"),
   previewDraftBtn: requireElement("preview-draft-btn"),
   saveBtn: requireElement("save-btn"),
   statusBanner: requireElement("status-banner"),
+  editorPanes: requireElement("editor-panes"),
+  referencePane: requireElement("reference-pane"),
   form: requireElement("editor-form")
 };
 function el(tag, attrs = {}, ...children) {
@@ -503,12 +533,22 @@ async function selectEntry(slug) {
   state.slug = entry.slug;
   state.isNew = false;
   state.hasDraft = entry.hasDraft;
-  state.data = entry.hasDraft && entry.draft !== void 0 ? structuredClone(entry.draft.locales) : structuredClone(entry.locales);
+  state.publishedLocales = entry.publishedLocales ?? Object.keys(entry.locales);
+  state.draftLocales = entry.draftLocales ?? [];
+  state.data = structuredClone(entry.locales);
+  if (entry.draft !== void 0) {
+    for (const [loc, doc] of Object.entries(entry.draft.locales)) {
+      state.data[loc] = structuredClone(doc);
+    }
+  }
   for (const loc of state.locales) {
     ensureLocaleDoc(loc);
   }
   if (!state.locales.includes(state.activeLocale)) {
     state.activeLocale = state.locales[0] ?? "default";
+  }
+  if (state.compareLocale === state.activeLocale || !state.locales.includes(state.compareLocale ?? "")) {
+    state.compareLocale = null;
   }
   const entries = await api.requestJSON(`/api/collections/${encodeURIComponent(col.name)}/entries`);
   renderEntries(entries);
@@ -524,6 +564,9 @@ function startNewEntry() {
   state.slug = slug.trim();
   state.isNew = true;
   state.hasDraft = false;
+  state.publishedLocales = [];
+  state.draftLocales = [];
+  state.compareLocale = null;
   state.data = {};
   for (const loc of state.locales) {
     ensureLocaleDoc(loc);
@@ -534,28 +577,107 @@ function startNewEntry() {
 function renderLocaleTabs() {
   if (state.locales.length <= 1) {
     els.localeTabs.replaceChildren();
+    els.compareBtn.hidden = true;
     return;
   }
-  els.localeTabs.replaceChildren(...state.locales.map((loc) => el("button", {
-    type: "button",
-    class: `locale-tab ${state.activeLocale === loc ? "active" : ""}`,
-    onClick: () => {
-      state.activeLocale = loc;
-      renderEditor();
+  els.localeTabs.replaceChildren(...state.locales.map((loc) => {
+    const status = getLocaleStatus(loc, state.publishedLocales, state.draftLocales);
+    return el("button", {
+      type: "button",
+      class: `locale-tab ${state.activeLocale === loc ? "active" : ""}`,
+      title: `${loc.toUpperCase()}: ${status}`,
+      onClick: () => {
+        state.activeLocale = loc;
+        if (state.compareLocale === loc) state.compareLocale = null;
+        renderEditor();
+      }
+    }, el("span", {
+      class: `locale-dot ${status}`
+    }), loc.toUpperCase());
+  }));
+  const other = state.locales.find((loc) => loc !== state.activeLocale) ?? null;
+  if (other === null) {
+    els.compareBtn.hidden = true;
+    return;
+  }
+  els.compareBtn.hidden = false;
+  els.compareBtn.textContent = state.compareLocale === other ? `Hide ${other.toUpperCase()}` : `Compare ${other.toUpperCase()}`;
+}
+function renderReferencePane() {
+  const col = state.collection;
+  const refLoc = state.compareLocale;
+  if (col === null || refLoc === null || refLoc === state.activeLocale) {
+    els.referencePane.hidden = true;
+    els.editorPanes.className = "editor-panes";
+    els.referencePane.replaceChildren();
+    return;
+  }
+  const refDoc = state.data[refLoc] ?? {};
+  els.referencePane.hidden = false;
+  els.editorPanes.className = "editor-panes comparing";
+  els.referencePane.replaceChildren(el("div", {
+    class: "reference-header"
+  }, `Reference (${refLoc.toUpperCase()}) \u2014 read-only`), ...col.fields.map((field) => {
+    const val = refDoc[field.name];
+    if (field.widget === "markdown") {
+      const preview = el("div", {
+        class: "md-preview"
+      });
+      preview.innerHTML = renderMarkdownPreview(toStringValue(val));
+      return el("div", {
+        class: "ref-field"
+      }, el("span", {
+        class: "field-label"
+      }, field.label || field.name), preview);
     }
-  }, loc.toUpperCase())));
+    if (field.widget === "list" && Array.isArray(val)) {
+      const lines = val.map((item, idx) => isObjectRecord(item) ? renderSummaryTemplate(field.summary, item, toStringValue(item.title) || toStringValue(item.name) || `Item ${idx + 1}`) : String(item));
+      return el("div", {
+        class: "ref-field"
+      }, el("span", {
+        class: "field-label"
+      }, field.label || field.name), el("p", {
+        class: "ref-value"
+      }, lines.join("\n") || "\u2014"));
+    }
+    if (field.widget === "object" && isObjectRecord(val)) {
+      const lines = Object.entries(val).map(([k, v]) => `${k}: ${toStringValue(v)}`);
+      return el("div", {
+        class: "ref-field"
+      }, el("span", {
+        class: "field-label"
+      }, field.label || field.name), el("p", {
+        class: "ref-value"
+      }, lines.join("\n") || "\u2014"));
+    }
+    return el("div", {
+      class: "ref-field"
+    }, el("span", {
+      class: "field-label"
+    }, field.label || field.name), el("p", {
+      class: "ref-value"
+    }, toStringValue(val) || "\u2014"));
+  }));
 }
 function updateBadgesAndActions() {
+  const activeIsDraft = state.draftLocales.includes(state.activeLocale) || state.locales.length <= 1 && state.hasDraft;
+  const activeIsPublished = state.publishedLocales.includes(state.activeLocale);
   els.deleteEntryBtn.hidden = !state.collection?.delete || state.isNew || state.slug === null;
   els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
-  els.discardDraftBtn.hidden = !state.hasDraft || state.isNew;
+  els.discardDraftBtn.hidden = !activeIsDraft || state.isNew;
+  els.saveBtn.textContent = state.locales.length > 1 ? `Publish ${state.activeLocale.toUpperCase()}` : "Publish";
   if (state.isNew) {
     els.entryBadge.hidden = true;
   } else {
     els.entryBadge.hidden = false;
-    els.entryBadge.className = `badge ${state.hasDraft ? "draft" : "published"}`;
-    els.entryBadge.textContent = state.hasDraft ? "Draft" : "Published";
+    const status = getLocaleStatus(state.activeLocale, activeIsPublished ? [
+      state.activeLocale
+    ] : [], activeIsDraft ? [
+      state.activeLocale
+    ] : []);
+    els.entryBadge.className = `badge ${status === "draft" ? "draft" : "published"}`;
+    els.entryBadge.textContent = status === "draft" ? "Draft" : status === "published" ? "Published" : "Untranslated";
   }
 }
 function renderEditor() {
@@ -567,6 +689,7 @@ function renderEditor() {
   els.saveBtn.disabled = false;
   updateBadgesAndActions();
   renderLocaleTabs();
+  renderReferencePane();
   els.form.replaceChildren(...col.fields.map((field) => renderField(field, doc, true)));
 }
 function renderField(field, container, topLevel) {
@@ -887,6 +1010,16 @@ function renderField(field, container, topLevel) {
       }), hint);
   }
 }
+function activeLocalePayload() {
+  const col = state.collection;
+  if (col !== null) {
+    state.data = syncDuplicateFields(col.fields, state.data, state.activeLocale);
+  }
+  const doc = ensureLocaleDoc(state.activeLocale);
+  return {
+    [state.activeLocale]: doc
+  };
+}
 async function saveDraft() {
   if (state.collection === null || state.slug === null) return;
   clearStatus();
@@ -898,14 +1031,21 @@ async function saveDraft() {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        locales: state.data
+        locales: activeLocalePayload()
       })
     });
     state.hasDraft = true;
+    if (!state.draftLocales.includes(state.activeLocale)) {
+      state.draftLocales = [
+        ...state.draftLocales,
+        state.activeLocale
+      ];
+    }
     updateBadgesAndActions();
+    renderLocaleTabs();
     const entries = await api.requestJSON(`/api/collections/${colName}/entries`);
     renderEntries(entries);
-    showStatus("Draft saved.", "ok");
+    showStatus(`Draft saved (${state.activeLocale.toUpperCase()}).`, "ok");
   } catch (err) {
     showStatus(`Draft save failed: ${errorMessage(err)}`, "err");
   }
@@ -914,11 +1054,12 @@ async function discardDraft() {
   if (state.collection === null || state.slug === null) return;
   try {
     const colName = encodeURIComponent(state.collection.name);
-    await api.requestJSON(`/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/draft`, {
+    const locQuery = state.locales.length > 1 ? `?locale=${encodeURIComponent(state.activeLocale)}` : "";
+    await api.requestJSON(`/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/draft${locQuery}`, {
       method: "DELETE"
     });
     await selectEntry(state.slug);
-    showStatus("Draft discarded.", "ok");
+    showStatus(`Draft discarded (${state.activeLocale.toUpperCase()}).`, "ok");
   } catch (err) {
     showStatus(`Discard failed: ${errorMessage(err)}`, "err");
   }
@@ -940,7 +1081,7 @@ async function previewDraft() {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        locales: state.data
+        locales: activeLocalePayload()
       })
     });
     if (!res.build.ok) {
@@ -973,6 +1114,7 @@ async function publishCurrent() {
   clearStatus();
   try {
     const colName = encodeURIComponent(state.collection.name);
+    const payloadLocales = activeLocalePayload();
     const res = state.isNew ? await api.requestJSON(`/api/collections/${colName}/entries`, {
       method: "POST",
       headers: {
@@ -980,7 +1122,7 @@ async function publishCurrent() {
       },
       body: JSON.stringify({
         slug: state.slug,
-        locales: state.data
+        locales: payloadLocales
       })
     }) : await api.requestJSON(`/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/publish`, {
       method: "POST",
@@ -988,14 +1130,22 @@ async function publishCurrent() {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        locales: state.data
+        locales: payloadLocales
       })
     });
     state.isNew = false;
-    state.hasDraft = false;
+    state.draftLocales = state.draftLocales.filter((loc) => loc !== state.activeLocale);
+    state.hasDraft = state.draftLocales.length > 0;
+    if (!state.publishedLocales.includes(state.activeLocale)) {
+      state.publishedLocales = [
+        ...state.publishedLocales,
+        state.activeLocale
+      ];
+    }
     updateBadgesAndActions();
+    renderLocaleTabs();
     const parts = [
-      "Published."
+      `Published (${state.activeLocale.toUpperCase()}).`
     ];
     if (res.commit) parts.push(`Commit: ${res.commit}`);
     if (res.pushed) parts.push("Pushed");
@@ -1048,6 +1198,12 @@ els.entrySearch.addEventListener("input", () => {
 els.draftsOnly.addEventListener("change", () => {
   state.draftsOnly = els.draftsOnly.checked;
   renderEntries(state.entries);
+});
+els.compareBtn.addEventListener("click", () => {
+  const other = state.locales.find((loc) => loc !== state.activeLocale) ?? null;
+  state.compareLocale = state.compareLocale === other ? null : other;
+  renderLocaleTabs();
+  renderReferencePane();
 });
 els.deleteEntryBtn.addEventListener("click", () => {
   void deleteCurrentEntry();

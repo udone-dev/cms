@@ -77,6 +77,7 @@
           </div>
           <div class="topbar-actions">
             <div id="locale-tabs" class="locale-tabs"></div>
+            <button id="compare-btn" class="btn-ghost" type="button" hidden>Compare</button>
             <button id="delete-entry-btn" class="btn-ghost btn-danger" type="button" hidden>Delete</button>
             <button id="discard-draft-btn" class="btn-ghost btn-danger" type="button" hidden>Discard</button>
             <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
@@ -85,7 +86,10 @@
           </div>
         </header>
         <div id="status-banner" class="status-banner" hidden></div>
-        <form id="editor-form" class="editor-form" novalidate></form>
+        <div id="editor-panes" class="editor-panes">
+          <aside id="reference-pane" class="reference-pane" hidden></aside>
+          <form id="editor-form" class="editor-form" novalidate></form>
+        </div>
       </main>
     </div>
     <script type="module" src="/app.js"></script>

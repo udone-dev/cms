@@ -1,5 +1,7 @@
 export type StatusKind = "ok" | "err";
 
+export type LocaleStatus = "published" | "draft" | "missing";
+
 export type FieldWidget =
   | "string"
   | "text"
@@ -76,6 +78,8 @@ export interface EntryResponse {
   readonly collection: string;
   readonly slug: string;
   readonly locales: Record<string, Record<string, unknown>>;
+  readonly publishedLocales?: readonly string[];
+  readonly draftLocales?: readonly string[];
   readonly hasDraft: boolean;
   readonly draft?: Draft;
 }

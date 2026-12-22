@@ -1,4 +1,4 @@
-import type { Collection, EntrySummary, Schema } from "./types.ts";
+import type { Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
 
 export interface TransportResponse {
   readonly ok: boolean;
@@ -172,4 +172,39 @@ export function insertAtCursor(
     value: text.slice(0, safeStart) + snippet + text.slice(safeEnd),
     cursor: safeStart + snippet.length,
   };
+}
+
+export function getLocaleStatus(
+  locale: string,
+  published: readonly string[],
+  drafted: readonly string[],
+): LocaleStatus {
+  if (drafted.includes(locale)) return "draft";
+  if (published.includes(locale)) return "published";
+  return "missing";
+}
+
+export function syncDuplicateFields(
+  fields: readonly Field[],
+  localesData: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  sourceLocale: string,
+): Record<string, Record<string, unknown>> {
+  const source = localesData[sourceLocale];
+  const duplicateNames = fields
+    .filter((f) => f.i18n === "duplicate")
+    .map((f) => f.name);
+
+  const out: Record<string, Record<string, unknown>> = {};
+  for (const [loc, doc] of Object.entries(localesData)) {
+    const cloned: Record<string, unknown> = structuredClone({ ...doc });
+    if (source !== undefined && loc !== sourceLocale) {
+      for (const name of duplicateNames) {
+        if (name in source) {
+          cloned[name] = structuredClone(source[name]);
+        }
+      }
+    }
+    out[loc] = cloned;
+  }
+  return out;
 }
