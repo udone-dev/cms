@@ -418,6 +418,44 @@ textarea {
   gap: 6px;
 }
 
+.md-editor-wrap.md-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.entry-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.entry-filters input[type="text"] {
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.filter-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.entry-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.entry-item-date {
+  font-size: 11px;
+  opacity: 0.72;
+}
+
 .object-group {
   display: flex;
   flex-direction: column;

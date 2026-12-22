@@ -92,6 +92,22 @@ func TestNew_ContentEndpoints(t *testing.T) {
 			wantStatus: http.StatusOK,
 			wantSubstr: `"abc1234"`,
 		},
+		"delete entry": {
+			store: &fakeStore{
+				saveResult: &store.SaveResult{Commit: "del1234"},
+			},
+			method:     http.MethodDelete,
+			target:     "/api/collections/company/entries/index",
+			wantStatus: http.StatusOK,
+			wantSubstr: `"del1234"`,
+		},
+		"delete entry disallowed": {
+			store:      &fakeStore{err: store.ErrNotAllowed},
+			method:     http.MethodDelete,
+			target:     "/api/collections/company/entries/index",
+			wantStatus: http.StatusForbidden,
+			wantSubstr: "not allowed",
+		},
 		"embedded admin html": {
 			store:      &fakeStore{},
 			method:     http.MethodGet,

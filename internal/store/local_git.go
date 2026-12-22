@@ -39,6 +39,7 @@ var (
 type EntrySummary struct {
 	Slug     string   `json:"slug"`
 	Summary  string   `json:"summary"`
+	Date     string   `json:"date,omitempty"`
 	Locales  []string `json:"locales"`
 	HasDraft bool     `json:"hasDraft,omitempty"`
 }
@@ -186,20 +187,35 @@ func (s *LocalGitStore) ListEntries(ctx context.Context, collectionName string) 
 		}
 
 		summary := slug
+		dateStr := ""
 		raw, readErr := s.root.ReadFile(s.entryRelPath(col, primary, slug))
 		if readErr == nil {
 			fields, _, parseErr := ParseDocument(raw)
 			if parseErr == nil {
 				summary = renderSummary(col.Summary, fields, slug)
+				if d, ok := fields["date"].(string); ok {
+					dateStr = strings.TrimSpace(d)
+				}
 			}
 		}
 		summaries = append(summaries, EntrySummary{
 			Slug:    slug,
 			Summary: summary,
+			Date:    dateStr,
 			Locales: present,
 		})
 	}
+	hasDates := false
+	for _, item := range summaries {
+		if item.Date != "" {
+			hasDates = true
+			break
+		}
+	}
 	sort.Slice(summaries, func(i, j int) bool {
+		if hasDates && summaries[i].Date != summaries[j].Date {
+			return summaries[i].Date > summaries[j].Date
+		}
 		return summaries[i].Slug < summaries[j].Slug
 	})
 	return summaries, nil
@@ -258,15 +274,27 @@ func (s *LocalGitStore) SaveEntry(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !slugPattern.MatchString(slug) {
-		return nil, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
-	}
 	col, ok := s.schema.Collection(collectionName)
 	if !ok {
 		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
 	}
 	if len(locales) == 0 {
 		return nil, fmt.Errorf("store: no locale data provided")
+	}
+
+	if create && slug == "" && col.Slug != "" {
+		primary := s.collectionLocales(col)[0]
+		primaryData := locales[primary]
+		if primaryData == nil {
+			for _, d := range locales {
+				primaryData = d
+				break
+			}
+		}
+		slug = schema.ExpandSlug(col.Slug, primaryData, "", time.Now())
+	}
+	if !slugPattern.MatchString(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
 	}
 
 	s.mu.Lock()
@@ -355,6 +383,82 @@ func (s *LocalGitStore) SaveEntry(
 			Slug:       slug,
 			Locales:    locales,
 		},
+		Commit:    commitSHA,
+		Pushed:    pushed,
+		PushError: pushErrMsg,
+		Build:     build,
+	}, nil
+}
+
+// DeleteEntry removes all existing locale files for a collection entry, commits
+// the deletion when AutoCommit is enabled, and runs the configured build hook.
+func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug string) (*SaveResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !slugPattern.MatchString(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
+	}
+	col, ok := s.schema.Collection(collectionName)
+	if !ok {
+		return nil, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
+	}
+	if !col.Delete {
+		return nil, fmt.Errorf("%w: deleting entries in %q is disabled", ErrNotAllowed, collectionName)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var removed []string
+	for _, loc := range s.collectionLocales(col) {
+		relPath := s.entryRelPath(col, loc, slug)
+		if err := s.root.Remove(relPath); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			return nil, fmt.Errorf("remove %q: %w", relPath, err)
+		}
+		removed = append(removed, relPath)
+	}
+	if len(removed) == 0 {
+		return nil, fmt.Errorf("%w: %s/%s", ErrNotFound, collectionName, slug)
+	}
+
+	commitSHA := ""
+	pushed := false
+	pushErrMsg := ""
+	if s.autoCommit && s.hasGitDir() {
+		sha, err := s.gitCommit(ctx, removed, fmt.Sprintf("cms(%s): delete %s", collectionName, slug))
+		if err != nil {
+			return nil, err
+		}
+		commitSHA = sha
+		if s.autoPush && commitSHA != "" {
+			if out, err := s.execGit(ctx, "push"); err != nil {
+				pushErrMsg = strings.TrimSpace(out)
+				if pushErrMsg == "" {
+					pushErrMsg = err.Error()
+				}
+			} else {
+				pushed = true
+			}
+		}
+	}
+
+	build := s.runBuildIn(ctx, s.rootDir)
+	s.logger.Info("entry deleted",
+		"site_id", s.siteID,
+		"collection", collectionName,
+		"slug", slug,
+		"commit", commitSHA,
+		"pushed", pushed,
+		"build_ran", build.Ran,
+		"build_ok", build.OK,
+	)
+
+	return &SaveResult{
+		Entry:     Entry{Collection: collectionName, Slug: slug},
 		Commit:    commitSHA,
 		Pushed:    pushed,
 		PushError: pushErrMsg,

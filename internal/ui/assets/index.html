@@ -46,6 +46,13 @@
             <div class="sidebar-label">Entries</div>
             <button id="new-entry-btn" class="btn-ghost" type="button" hidden>+ New</button>
           </div>
+          <div class="entry-filters">
+            <input id="entry-search" type="text" placeholder="Search entries…" />
+            <label class="filter-check">
+              <input id="drafts-only" type="checkbox" />
+              Drafts only
+            </label>
+          </div>
           <nav id="entries"></nav>
         </div>
         <div class="sidebar-footer">
@@ -70,6 +77,7 @@
           </div>
           <div class="topbar-actions">
             <div id="locale-tabs" class="locale-tabs"></div>
+            <button id="delete-entry-btn" class="btn-ghost btn-danger" type="button" hidden>Delete</button>
             <button id="discard-draft-btn" class="btn-ghost btn-danger" type="button" hidden>Discard</button>
             <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
             <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview Draft</button>

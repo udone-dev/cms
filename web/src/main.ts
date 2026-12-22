@@ -2,7 +2,9 @@ import {
   ApiClient,
   base64urlToBytes,
   bytesToBase64url,
+  filterEntries,
   getCollectionLocales,
+  insertAtCursor,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
@@ -36,6 +38,9 @@ interface AppState {
   user: UserInfo | null;
   locales: readonly string[];
   activeLocale: string;
+  entries: readonly EntrySummary[];
+  searchQuery: string;
+  draftsOnly: boolean;
   data: Record<string, Record<string, unknown>>;
 }
 
@@ -52,6 +57,9 @@ const state: AppState = {
   user: null,
   locales: [],
   activeLocale: "default",
+  entries: [],
+  searchQuery: "",
+  draftsOnly: false,
   data: {},
 };
 
@@ -76,6 +84,8 @@ const els = {
   siteId: requireElement<HTMLElement>("site-id"),
   collections: requireElement<HTMLElement>("collections"),
   entries: requireElement<HTMLElement>("entries"),
+  entrySearch: requireElement<HTMLInputElement>("entry-search"),
+  draftsOnly: requireElement<HTMLInputElement>("drafts-only"),
   newEntryBtn: requireElement<HTMLButtonElement>("new-entry-btn"),
   previewLink: requireElement<HTMLAnchorElement>("preview-link"),
   userPanel: requireElement<HTMLElement>("user-panel"),
@@ -86,6 +96,7 @@ const els = {
   entryBadge: requireElement<HTMLElement>("entry-badge"),
   entryMeta: requireElement<HTMLElement>("entry-meta"),
   localeTabs: requireElement<HTMLElement>("locale-tabs"),
+  deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
   saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
@@ -427,8 +438,10 @@ async function selectCollection(name: string): Promise<void> {
 }
 
 function renderEntries(entries: readonly EntrySummary[]): void {
+  state.entries = entries;
+  const visible = filterEntries(entries, state.searchQuery, state.draftsOnly);
   els.entries.replaceChildren(
-    ...entries.map((entry) =>
+    ...visible.map((entry) =>
       el(
         "button",
         {
@@ -438,7 +451,12 @@ function renderEntries(entries: readonly EntrySummary[]): void {
             void selectEntry(entry.slug);
           },
         },
-        el("span", {}, entry.summary || entry.slug),
+        el(
+          "div",
+          { class: "entry-item-text" },
+          el("span", {}, entry.summary || entry.slug),
+          entry.date ? el("span", { class: "entry-item-date" }, entry.date) : null,
+        ),
         entry.hasDraft ? el("span", { class: "badge draft" }, "Draft") : null,
       )
     ),
@@ -474,8 +492,13 @@ async function selectEntry(slug: string): Promise<void> {
 }
 
 function startNewEntry(): void {
-  const slug = prompt("New entry slug (letters, numbers, -, _):");
-  if (slug === null || slug.trim() === "") return;
+  const col = state.collection;
+  const promptText = col?.slug
+    ? `New entry slug (optional; leave blank to generate from "${col.slug}"):`
+    : "New entry slug (letters, numbers, -, _):";
+  const slug = prompt(promptText);
+  if (slug === null) return;
+  if (slug.trim() === "" && !col?.slug) return;
   clearStatus();
   state.slug = slug.trim();
   state.isNew = true;
@@ -512,6 +535,7 @@ function renderLocaleTabs(): void {
 }
 
 function updateBadgesAndActions(): void {
+  els.deleteEntryBtn.hidden = !state.collection?.delete || state.isNew || state.slug === null;
   els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
   els.discardDraftBtn.hidden = !state.hasDraft || state.isNew;
@@ -573,7 +597,9 @@ function renderField(
       );
 
     case "markdown": {
-      let previewing = false;
+      type MdMode = "edit" | "split" | "preview";
+      let mode: MdMode = "edit";
+      const preview = el("div", { class: "md-preview", hidden: true });
       const textarea = el(
         "textarea",
         {
@@ -581,34 +607,97 @@ function renderField(
           onInput: (e) => {
             const target = e.target as HTMLTextAreaElement;
             container[field.name] = target.value;
+            if (mode !== "edit") {
+              preview.innerHTML = renderMarkdownPreview(target.value);
+            }
           },
         },
         toStringValue(value),
       );
-      const preview = el("div", { class: "md-preview", hidden: true });
-      const toggleBtn = el(
-        "button",
-        {
-          type: "button",
-          class: "btn-ghost",
-          onClick: () => {
-            previewing = !previewing;
-            textarea.hidden = previewing;
-            preview.hidden = !previewing;
-            toggleBtn.textContent = previewing ? "Edit" : "Preview";
-            if (previewing) {
-              preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+
+      const uploadInlineImage = async (file: File): Promise<void> => {
+        try {
+          const form = new FormData();
+          form.append("file", file);
+          const res = await api.requestJSON<MediaUploadResponse>("/api/media", {
+            method: "POST",
+            body: form,
+          });
+          const snippet = `![${file.name}](${res.url})`;
+          const next = insertAtCursor(
+            textarea.value,
+            textarea.selectionStart,
+            textarea.selectionEnd,
+            snippet,
+          );
+          textarea.value = next.value;
+          textarea.setSelectionRange(next.cursor, next.cursor);
+          container[field.name] = next.value;
+          if (mode !== "edit") {
+            preview.innerHTML = renderMarkdownPreview(next.value);
+          }
+          showStatus(`Uploaded ${res.url}`, "ok");
+        } catch (err) {
+          showStatus(`Upload failed: ${errorMessage(err)}`, "err");
+        }
+      };
+
+      textarea.addEventListener("dragover", (e) => {
+        e.preventDefault();
+      });
+      textarea.addEventListener("drop", (e) => {
+        const file = e.dataTransfer?.files[0];
+        if (file === undefined || !file.type.startsWith("image/")) return;
+        e.preventDefault();
+        void uploadInlineImage(file);
+      });
+      textarea.addEventListener("paste", (e) => {
+        const items = e.clipboardData?.items;
+        if (items === undefined) return;
+        for (const item of items) {
+          if (item.type.startsWith("image/")) {
+            const file = item.getAsFile();
+            if (file !== null) {
+              e.preventDefault();
+              void uploadInlineImage(file);
+              break;
             }
-          },
-        },
-        "Preview",
-      );
+          }
+        }
+      });
+
+      const wrap = el("div", { class: "md-editor-wrap" }, textarea, preview);
+      const editBtn = el("button", { type: "button", class: "btn-ghost" }, "Edit");
+      const splitBtn = el("button", { type: "button", class: "btn-ghost" }, "Split");
+      const prevBtn = el("button", { type: "button", class: "btn-ghost" }, "Preview");
+
+      const setMode = (nextMode: MdMode): void => {
+        mode = nextMode;
+        textarea.hidden = mode === "preview";
+        preview.hidden = mode === "edit";
+        wrap.className = mode === "split" ? "md-editor-wrap md-split" : "md-editor-wrap";
+        if (mode !== "edit") {
+          preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+        }
+        editBtn.disabled = mode === "edit";
+        splitBtn.disabled = mode === "split";
+        prevBtn.disabled = mode === "preview";
+      };
+      editBtn.addEventListener("click", () => setMode("edit"));
+      splitBtn.addEventListener("click", () => setMode("split"));
+      prevBtn.addEventListener("click", () => setMode("preview"));
+      setMode("edit");
+
       return el(
         "div",
         { class: wrapperClass },
-        el("div", { class: "sidebar-row" }, label, el("div", { class: "md-toolbar" }, toggleBtn)),
-        textarea,
-        preview,
+        el(
+          "div",
+          { class: "sidebar-row" },
+          label,
+          el("div", { class: "md-toolbar" }, editBtn, splitBtn, prevBtn),
+        ),
+        wrap,
         hint,
       );
     }
@@ -1024,6 +1113,23 @@ async function publishCurrent(): Promise<void> {
   }
 }
 
+async function deleteCurrentEntry(): Promise<void> {
+  if (state.collection === null || state.slug === null || state.isNew) return;
+  if (!confirm(`Delete "${state.slug}"?`)) return;
+  clearStatus();
+  try {
+    const colName = state.collection.name;
+    await api.requestJSON<SaveResult>(
+      `/api/collections/${encodeURIComponent(colName)}/entries/${encodeURIComponent(state.slug)}`,
+      { method: "DELETE" },
+    );
+    await selectCollection(colName);
+    showStatus("Entry deleted.", "ok");
+  } catch (err) {
+    showStatus(`Delete failed: ${errorMessage(err)}`, "err");
+  }
+}
+
 els.magicForm.addEventListener("submit", (e) => {
   void requestMagicLink(e);
 });
@@ -1035,6 +1141,17 @@ els.addPasskeyBtn.addEventListener("click", () => {
 });
 els.logoutBtn.addEventListener("click", () => {
   void logout();
+});
+els.entrySearch.addEventListener("input", () => {
+  state.searchQuery = els.entrySearch.value;
+  renderEntries(state.entries);
+});
+els.draftsOnly.addEventListener("change", () => {
+  state.draftsOnly = els.draftsOnly.checked;
+  renderEntries(state.entries);
+});
+els.deleteEntryBtn.addEventListener("click", () => {
+  void deleteCurrentEntry();
 });
 els.saveDraftBtn.addEventListener("click", () => {
   void saveDraft();

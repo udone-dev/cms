@@ -45,6 +45,7 @@ export interface Collection {
   readonly delete: boolean;
   readonly slug?: string;
   readonly summary?: string;
+  readonly sortableFields?: readonly string[];
   readonly fields: readonly Field[];
 }
 
@@ -58,6 +59,7 @@ export interface Schema {
 export interface EntrySummary {
   readonly slug: string;
   readonly summary: string;
+  readonly date?: string;
   readonly locales?: readonly string[];
   readonly hasDraft?: boolean;
 }

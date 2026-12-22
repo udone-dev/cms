@@ -38,6 +38,45 @@ func (ew *errWriter) printf(format string, args ...any) {
 	_, ew.err = fmt.Fprintf(ew.w, format, args...)
 }
 
+func runTypes(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("udone-cms types", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	rootDir := fs.String("root", ".", "site repository root directory")
+	configRel := fs.String("config", "admin/config.yml", "path to CMS config relative to -root")
+	outPath := fs.String("out", "", "output file path (writes to stdout when empty)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	absRoot, err := filepath.Abs(*rootDir)
+	if err != nil {
+		return fmt.Errorf("resolve root: %w", err)
+	}
+	cfgPath := *configRel
+	if !filepath.IsAbs(cfgPath) {
+		cfgPath = filepath.Join(absRoot, cfgPath)
+	}
+	cfgBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return fmt.Errorf("read config %q: %w", cfgPath, err)
+	}
+	sch, err := schema.ParseDecapConfig(cfgBytes)
+	if err != nil {
+		return fmt.Errorf("parse config %q: %w", cfgPath, err)
+	}
+
+	generated := schema.GenerateTypeScript(sch)
+	if *outPath != "" {
+		if err := os.WriteFile(*outPath, []byte(generated), 0o644); err != nil {
+			return fmt.Errorf("write %q: %w", *outPath, err)
+		}
+		return nil
+	}
+	_, err = io.WriteString(stdout, generated)
+	return err
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -49,6 +88,10 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr error) {
+	if len(args) > 0 && args[0] == "types" {
+		return runTypes(args[1:], stdout, stderr)
+	}
+
 	fs := flag.NewFlagSet("udone-cms", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 

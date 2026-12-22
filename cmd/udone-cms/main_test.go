@@ -73,3 +73,29 @@ func TestRun_NoAuthDisablesAuth(t *testing.T) {
 	cancel()
 	require.NoError(t, <-errCh)
 }
+
+func TestRun_Types(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "admin"), 0o755))
+	cfg := `collections:
+  - name: posts
+    folder: content/posts
+    fields:
+      - { name: title, widget: string }
+      - { name: date, widget: datetime, time_format: false }
+      - { name: summary, widget: text, required: false }
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "admin", "config.yml"), []byte(cfg), 0o644))
+
+	var stdout, stderr bytes.Buffer
+	err := run(context.Background(), []string{
+		"types",
+		"-root", dir,
+		"-config", "admin/config.yml",
+	}, &stdout, &stderr)
+	require.NoError(t, err)
+	assert.Contains(t, stdout.String(), "export interface PostsEntry {")
+	assert.Contains(t, stdout.String(), "readonly title: string;")
+	assert.Contains(t, stdout.String(), "readonly summary?: string;")
+	assert.Contains(t, stdout.String(), "export interface Collections {")
+}

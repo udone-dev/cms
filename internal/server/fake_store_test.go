@@ -53,6 +53,18 @@ func (f *fakeStore) SaveEntry(_ context.Context, col, slug string, locales map[s
 	}, nil
 }
 
+func (f *fakeStore) DeleteEntry(_ context.Context, col, slug string) (*store.SaveResult, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.saveResult != nil {
+		return f.saveResult, nil
+	}
+	return &store.SaveResult{
+		Entry: store.Entry{Collection: col, Slug: slug},
+	}, nil
+}
+
 func (f *fakeStore) SaveMedia(_ context.Context, filename string, _ []byte) (string, error) {
 	if f.err != nil {
 		return "", f.err

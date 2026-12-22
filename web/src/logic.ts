@@ -1,4 +1,4 @@
-import type { Collection, Schema } from "./types.ts";
+import type { Collection, EntrySummary, Schema } from "./types.ts";
 
 export interface TransportResponse {
   readonly ok: boolean;
@@ -140,4 +140,36 @@ export function normalizeDateInput(value: unknown, dateOnly: boolean): string {
   if (typeof value !== "string") return "";
   if (!dateOnly) return value;
   return value.trim().replaceAll(".", "-").replaceAll("/", "-").slice(0, 10);
+}
+
+export function filterEntries(
+  entries: readonly EntrySummary[],
+  query: string,
+  draftsOnly: boolean,
+): readonly EntrySummary[] {
+  const q = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (draftsOnly && !entry.hasDraft) return false;
+    if (q === "") return true;
+    return entry.summary.toLowerCase().includes(q) || entry.slug.toLowerCase().includes(q);
+  });
+}
+
+export interface TextInsertResult {
+  readonly value: string;
+  readonly cursor: number;
+}
+
+export function insertAtCursor(
+  text: string,
+  start: number,
+  end: number,
+  snippet: string,
+): TextInsertResult {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  return {
+    value: text.slice(0, safeStart) + snippet + text.slice(safeEnd),
+    cursor: safeStart + snippet.length,
+  };
 }

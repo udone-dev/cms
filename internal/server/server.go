@@ -31,6 +31,7 @@ type contentStore interface {
 	ListEntries(ctx context.Context, collectionName string) ([]store.EntrySummary, error)
 	GetEntry(ctx context.Context, collectionName, slug string) (*store.Entry, error)
 	SaveEntry(ctx context.Context, collectionName, slug string, locales map[string]map[string]any, create bool) (*store.SaveResult, error)
+	DeleteEntry(ctx context.Context, collectionName, slug string) (*store.SaveResult, error)
 	SaveMedia(ctx context.Context, filename string, data []byte) (string, error)
 	PreviewDraft(ctx context.Context, collectionName, slug string, locales map[string]map[string]any) (store.BuildResult, error)
 }
@@ -157,6 +158,7 @@ func New(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("POST /api/collections/{collection}/entries", h.requireCSRF(h.requireAuth(h.handleCreateEntry)))
 	mux.HandleFunc("GET /api/collections/{collection}/entries/{slug}", h.requireAuth(h.handleGetEntry))
 	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}", h.requireCSRF(h.requireAuth(h.handleUpdateEntry)))
+	mux.HandleFunc("DELETE /api/collections/{collection}/entries/{slug}", h.requireCSRF(h.requireAuth(h.handleDeleteEntry)))
 	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleSaveDraft)))
 	mux.HandleFunc("DELETE /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleDeleteDraft)))
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/preview", h.requireCSRF(h.requireAuth(h.handlePreviewDraft)))
@@ -540,6 +542,22 @@ func (h *handler) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 	if h.drafts != nil {
 		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
 			h.logger.Warn("delete draft after update failed", "err", delErr)
+		}
+	}
+	h.writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
+	col := r.PathValue("collection")
+	slug := r.PathValue("slug")
+	res, err := h.store.DeleteEntry(r.Context(), col, slug)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if h.drafts != nil {
+		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
+			h.logger.Warn("delete draft after entry delete failed", "err", delErr)
 		}
 	}
 	h.writeJSON(w, http.StatusOK, res)

@@ -221,6 +221,92 @@ func TestLocalGitStore_SaveEntry(t *testing.T) {
 	}
 }
 
+func TestLocalGitStore_DeleteEntry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	dir := testGitRepo(t)
+	seedCompanyEntry(t, dir)
+	postsDir := filepath.Join(dir, "src/content/posts")
+	require.NoError(t, os.MkdirAll(postsDir, 0o755))
+	helloPath := filepath.Join(postsDir, "hello.md")
+	require.NoError(t, os.WriteFile(helloPath, []byte("---\ntitle: Hello\n---\n"), 0o644))
+	for _, args := range [][]string{{"add", "src/content/posts/hello.md"}, {"commit", "-m", "seed hello"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, cErr := cmd.CombinedOutput()
+		require.NoError(t, cErr, "git %v: %s", args, string(out))
+	}
+
+	sch := testSchema()
+	sch.Collections[1].Delete = true
+	s, err := NewLocalGitStore(Options{RootDir: dir, Schema: sch, AutoCommit: true})
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, s.Close()) }()
+
+	tests := map[string]struct {
+		collection string
+		slug       string
+		wantErr    error
+	}{
+		"delete existing allowed entry": {
+			collection: "posts",
+			slug:       "hello",
+		},
+		"delete disallowed collection": {
+			collection: "company",
+			slug:       "index",
+			wantErr:    ErrNotAllowed,
+		},
+		"delete missing entry": {
+			collection: "posts",
+			slug:       "missing",
+			wantErr:    ErrNotFound,
+		},
+		"delete invalid slug": {
+			collection: "posts",
+			slug:       "../bad",
+			wantErr:    ErrInvalidSlug,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			res, err := s.DeleteEntry(ctx, tt.collection, tt.slug)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotEmpty(t, res.Commit)
+			_, statErr := os.Stat(filepath.Join(postsDir, "hello.md"))
+			assert.True(t, os.IsNotExist(statErr))
+		})
+	}
+}
+
+func TestLocalGitStore_ListEntries_DateOrder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	dir := testGitRepo(t)
+	postsDir := filepath.Join(dir, "src/content/posts")
+	require.NoError(t, os.MkdirAll(postsDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(postsDir, "a-old.md"), []byte("---\ntitle: Old\ndate: 2026-01-01\n---\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(postsDir, "z-new.md"), []byte("---\ntitle: New\ndate: 2026-12-23\n---\n"), 0o644))
+
+	s, err := NewLocalGitStore(Options{RootDir: dir, Schema: testSchema()})
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, s.Close()) }()
+
+	list, err := s.ListEntries(ctx, "posts")
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, "z-new", list[0].Slug)
+	assert.Equal(t, "2026-12-23", list[0].Date)
+	assert.Equal(t, "a-old", list[1].Slug)
+}
+
 func TestLocalGitStore_SaveMedia(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

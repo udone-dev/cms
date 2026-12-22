@@ -106,6 +106,22 @@ function normalizeDateInput(value, dateOnly) {
   if (!dateOnly) return value;
   return value.trim().replaceAll(".", "-").replaceAll("/", "-").slice(0, 10);
 }
+function filterEntries(entries, query, draftsOnly) {
+  const q = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (draftsOnly && !entry.hasDraft) return false;
+    if (q === "") return true;
+    return entry.summary.toLowerCase().includes(q) || entry.slug.toLowerCase().includes(q);
+  });
+}
+function insertAtCursor(text, start, end, snippet) {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  return {
+    value: text.slice(0, safeStart) + snippet + text.slice(safeEnd),
+    cursor: safeStart + snippet.length
+  };
+}
 
 // src/main.ts
 var state = {
@@ -121,6 +137,9 @@ var state = {
   user: null,
   locales: [],
   activeLocale: "default",
+  entries: [],
+  searchQuery: "",
+  draftsOnly: false,
   data: {}
 };
 var api = new ApiClient();
@@ -142,6 +161,8 @@ var els = {
   siteId: requireElement("site-id"),
   collections: requireElement("collections"),
   entries: requireElement("entries"),
+  entrySearch: requireElement("entry-search"),
+  draftsOnly: requireElement("drafts-only"),
   newEntryBtn: requireElement("new-entry-btn"),
   previewLink: requireElement("preview-link"),
   userPanel: requireElement("user-panel"),
@@ -152,6 +173,7 @@ var els = {
   entryBadge: requireElement("entry-badge"),
   entryMeta: requireElement("entry-meta"),
   localeTabs: requireElement("locale-tabs"),
+  deleteEntryBtn: requireElement("delete-entry-btn"),
   discardDraftBtn: requireElement("discard-draft-btn"),
   saveDraftBtn: requireElement("save-draft-btn"),
   previewDraftBtn: requireElement("preview-draft-btn"),
@@ -457,13 +479,19 @@ async function selectCollection(name) {
   }
 }
 function renderEntries(entries) {
-  els.entries.replaceChildren(...entries.map((entry) => el("button", {
+  state.entries = entries;
+  const visible = filterEntries(entries, state.searchQuery, state.draftsOnly);
+  els.entries.replaceChildren(...visible.map((entry) => el("button", {
     type: "button",
     class: `nav-item ${state.slug === entry.slug ? "active" : ""}`,
     onClick: () => {
       void selectEntry(entry.slug);
     }
-  }, el("span", {}, entry.summary || entry.slug), entry.hasDraft ? el("span", {
+  }, el("div", {
+    class: "entry-item-text"
+  }, el("span", {}, entry.summary || entry.slug), entry.date ? el("span", {
+    class: "entry-item-date"
+  }, entry.date) : null), entry.hasDraft ? el("span", {
     class: "badge draft"
   }, "Draft") : null)));
 }
@@ -487,8 +515,11 @@ async function selectEntry(slug) {
   renderEditor();
 }
 function startNewEntry() {
-  const slug = prompt("New entry slug (letters, numbers, -, _):");
-  if (slug === null || slug.trim() === "") return;
+  const col = state.collection;
+  const promptText = col?.slug ? `New entry slug (optional; leave blank to generate from "${col.slug}"):` : "New entry slug (letters, numbers, -, _):";
+  const slug = prompt(promptText);
+  if (slug === null) return;
+  if (slug.trim() === "" && !col?.slug) return;
   clearStatus();
   state.slug = slug.trim();
   state.isNew = true;
@@ -515,6 +546,7 @@ function renderLocaleTabs() {
   }, loc.toUpperCase())));
 }
 function updateBadgesAndActions() {
+  els.deleteEntryBtn.hidden = !state.collection?.delete || state.isNew || state.slug === null;
   els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
   els.discardDraftBtn.hidden = !state.hasDraft || state.isNew;
@@ -557,38 +589,103 @@ function renderField(field, container, topLevel) {
         }
       }, toStringValue(value)), hint);
     case "markdown": {
-      let previewing = false;
+      let mode = "edit";
+      const preview = el("div", {
+        class: "md-preview",
+        hidden: true
+      });
       const textarea = el("textarea", {
         class: "md-area",
         onInput: (e) => {
           const target = e.target;
           container[field.name] = target.value;
-        }
-      }, toStringValue(value));
-      const preview = el("div", {
-        class: "md-preview",
-        hidden: true
-      });
-      const toggleBtn = el("button", {
-        type: "button",
-        class: "btn-ghost",
-        onClick: () => {
-          previewing = !previewing;
-          textarea.hidden = previewing;
-          preview.hidden = !previewing;
-          toggleBtn.textContent = previewing ? "Edit" : "Preview";
-          if (previewing) {
-            preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+          if (mode !== "edit") {
+            preview.innerHTML = renderMarkdownPreview(target.value);
           }
         }
+      }, toStringValue(value));
+      const uploadInlineImage = async (file) => {
+        try {
+          const form = new FormData();
+          form.append("file", file);
+          const res = await api.requestJSON("/api/media", {
+            method: "POST",
+            body: form
+          });
+          const snippet = `![${file.name}](${res.url})`;
+          const next = insertAtCursor(textarea.value, textarea.selectionStart, textarea.selectionEnd, snippet);
+          textarea.value = next.value;
+          textarea.setSelectionRange(next.cursor, next.cursor);
+          container[field.name] = next.value;
+          if (mode !== "edit") {
+            preview.innerHTML = renderMarkdownPreview(next.value);
+          }
+          showStatus(`Uploaded ${res.url}`, "ok");
+        } catch (err) {
+          showStatus(`Upload failed: ${errorMessage(err)}`, "err");
+        }
+      };
+      textarea.addEventListener("dragover", (e) => {
+        e.preventDefault();
+      });
+      textarea.addEventListener("drop", (e) => {
+        const file = e.dataTransfer?.files[0];
+        if (file === void 0 || !file.type.startsWith("image/")) return;
+        e.preventDefault();
+        void uploadInlineImage(file);
+      });
+      textarea.addEventListener("paste", (e) => {
+        const items = e.clipboardData?.items;
+        if (items === void 0) return;
+        for (const item of items) {
+          if (item.type.startsWith("image/")) {
+            const file = item.getAsFile();
+            if (file !== null) {
+              e.preventDefault();
+              void uploadInlineImage(file);
+              break;
+            }
+          }
+        }
+      });
+      const wrap = el("div", {
+        class: "md-editor-wrap"
+      }, textarea, preview);
+      const editBtn = el("button", {
+        type: "button",
+        class: "btn-ghost"
+      }, "Edit");
+      const splitBtn = el("button", {
+        type: "button",
+        class: "btn-ghost"
+      }, "Split");
+      const prevBtn = el("button", {
+        type: "button",
+        class: "btn-ghost"
       }, "Preview");
+      const setMode = (nextMode) => {
+        mode = nextMode;
+        textarea.hidden = mode === "preview";
+        preview.hidden = mode === "edit";
+        wrap.className = mode === "split" ? "md-editor-wrap md-split" : "md-editor-wrap";
+        if (mode !== "edit") {
+          preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+        }
+        editBtn.disabled = mode === "edit";
+        splitBtn.disabled = mode === "split";
+        prevBtn.disabled = mode === "preview";
+      };
+      editBtn.addEventListener("click", () => setMode("edit"));
+      splitBtn.addEventListener("click", () => setMode("split"));
+      prevBtn.addEventListener("click", () => setMode("preview"));
+      setMode("edit");
       return el("div", {
         class: wrapperClass
       }, el("div", {
         class: "sidebar-row"
       }, label, el("div", {
         class: "md-toolbar"
-      }, toggleBtn)), textarea, preview, hint);
+      }, editBtn, splitBtn, prevBtn)), wrap, hint);
     }
     case "datetime": {
       const dateOnly = field.timeFormat === false;
@@ -917,6 +1014,21 @@ ${res.build.output ?? ""}`);
     els.saveBtn.disabled = false;
   }
 }
+async function deleteCurrentEntry() {
+  if (state.collection === null || state.slug === null || state.isNew) return;
+  if (!confirm(`Delete "${state.slug}"?`)) return;
+  clearStatus();
+  try {
+    const colName = state.collection.name;
+    await api.requestJSON(`/api/collections/${encodeURIComponent(colName)}/entries/${encodeURIComponent(state.slug)}`, {
+      method: "DELETE"
+    });
+    await selectCollection(colName);
+    showStatus("Entry deleted.", "ok");
+  } catch (err) {
+    showStatus(`Delete failed: ${errorMessage(err)}`, "err");
+  }
+}
 els.magicForm.addEventListener("submit", (e) => {
   void requestMagicLink(e);
 });
@@ -928,6 +1040,17 @@ els.addPasskeyBtn.addEventListener("click", () => {
 });
 els.logoutBtn.addEventListener("click", () => {
   void logout();
+});
+els.entrySearch.addEventListener("input", () => {
+  state.searchQuery = els.entrySearch.value;
+  renderEntries(state.entries);
+});
+els.draftsOnly.addEventListener("change", () => {
+  state.draftsOnly = els.draftsOnly.checked;
+  renderEntries(state.entries);
+});
+els.deleteEntryBtn.addEventListener("click", () => {
+  void deleteCurrentEntry();
 });
 els.saveDraftBtn.addEventListener("click", () => {
   void saveDraft();

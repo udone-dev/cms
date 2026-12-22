@@ -4,9 +4,18 @@ package schema
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
+)
+
+var (
+	slugTemplatePattern = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
+	slugInvalidChars    = regexp.MustCompile(`[^a-z0-9_-]+`)
+	slugMultiHyphen     = regexp.MustCompile(`-+`)
 )
 
 // ErrValidation is returned when entry data fails schema validation.
@@ -37,16 +46,17 @@ type I18n struct {
 
 // Collection describes a folder-based content collection.
 type Collection struct {
-	Name          string  `json:"name"`
-	Label         string  `json:"label,omitempty"`
-	LabelSingular string  `json:"labelSingular,omitempty"`
-	Folder        string  `json:"folder"`
-	I18n          bool    `json:"i18n"`
-	Create        bool    `json:"create"`
-	Delete        bool    `json:"delete"`
-	Slug          string  `json:"slug,omitempty"`
-	Summary       string  `json:"summary,omitempty"`
-	Fields        []Field `json:"fields"`
+	Name           string   `json:"name"`
+	Label          string   `json:"label,omitempty"`
+	LabelSingular  string   `json:"labelSingular,omitempty"`
+	Folder         string   `json:"folder"`
+	I18n           bool     `json:"i18n"`
+	Create         bool     `json:"create"`
+	Delete         bool     `json:"delete"`
+	Slug           string   `json:"slug,omitempty"`
+	Summary        string   `json:"summary,omitempty"`
+	SortableFields []string `json:"sortableFields,omitempty"`
+	Fields         []Field  `json:"fields"`
 }
 
 // Field describes one editable field in a collection or nested object/list.
@@ -139,16 +149,17 @@ type rawI18n struct {
 }
 
 type rawCollection struct {
-	Name          string     `yaml:"name"`
-	Label         string     `yaml:"label"`
-	LabelSingular string     `yaml:"label_singular"`
-	Folder        string     `yaml:"folder"`
-	I18n          bool       `yaml:"i18n"`
-	Create        *bool      `yaml:"create"`
-	Delete        *bool      `yaml:"delete"`
-	Slug          string     `yaml:"slug"`
-	Summary       string     `yaml:"summary"`
-	Fields        []rawField `yaml:"fields"`
+	Name           string     `yaml:"name"`
+	Label          string     `yaml:"label"`
+	LabelSingular  string     `yaml:"label_singular"`
+	Folder         string     `yaml:"folder"`
+	I18n           bool       `yaml:"i18n"`
+	Create         *bool      `yaml:"create"`
+	Delete         *bool      `yaml:"delete"`
+	Slug           string     `yaml:"slug"`
+	Summary        string     `yaml:"summary"`
+	SortableFields []string   `yaml:"sortable_fields"`
+	Fields         []rawField `yaml:"fields"`
 }
 
 type rawField struct {
@@ -214,16 +225,17 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 		}
 
 		collections = append(collections, Collection{
-			Name:          rc.Name,
-			Label:         rc.Label,
-			LabelSingular: rc.LabelSingular,
-			Folder:        rc.Folder,
-			I18n:          rc.I18n,
-			Create:        create,
-			Delete:        del,
-			Slug:          rc.Slug,
-			Summary:       rc.Summary,
-			Fields:        fields,
+			Name:           rc.Name,
+			Label:          rc.Label,
+			LabelSingular:  rc.LabelSingular,
+			Folder:         rc.Folder,
+			I18n:           rc.I18n,
+			Create:         create,
+			Delete:         del,
+			Slug:           rc.Slug,
+			Summary:        rc.Summary,
+			SortableFields: rc.SortableFields,
+			Fields:         fields,
 		})
 	}
 
@@ -314,6 +326,51 @@ func normalizeTimeFormat(v any) any {
 	default:
 		return nil
 	}
+}
+
+// ExpandSlug resolves a Decap/Sveltia slug template (supporting {{year}}, {{month}},
+// {{day}}, {{slug}}, and {{fields.<name>}}) and sanitizes the result to an ASCII slug.
+func ExpandSlug(tmpl string, fields map[string]any, fallback string, now time.Time) string {
+	if strings.TrimSpace(tmpl) == "" {
+		return sanitizeSlug(fallback)
+	}
+	expanded := slugTemplatePattern.ReplaceAllStringFunc(tmpl, func(match string) string {
+		sub := slugTemplatePattern.FindStringSubmatch(match)
+		if len(sub) < 2 {
+			return ""
+		}
+		key := sub[1]
+		switch key {
+		case "year":
+			return now.Format("2006")
+		case "month":
+			return now.Format("01")
+		case "day":
+			return now.Format("02")
+		case "slug":
+			return fallback
+		default:
+			if strings.HasPrefix(key, "fields.") {
+				fieldKey := strings.TrimPrefix(key, "fields.")
+				if v, ok := fields[fieldKey]; ok && v != nil {
+					return fmt.Sprint(v)
+				}
+			}
+			return ""
+		}
+	})
+	if clean := sanitizeSlug(expanded); clean != "" {
+		return clean
+	}
+	return sanitizeSlug(fallback)
+}
+
+func sanitizeSlug(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = slugInvalidChars.ReplaceAllString(s, "-")
+	s = slugMultiHyphen.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-_")
+	return s
 }
 
 func normalizeOptions(raw []any) []string {

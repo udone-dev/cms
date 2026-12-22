@@ -4,14 +4,16 @@ import {
   ApiError,
   base64urlToBytes,
   bytesToBase64url,
+  filterEntries,
   getCollectionLocales,
+  insertAtCursor,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
   type Transport,
   type TransportResponse,
 } from "./logic.ts";
-import type { Collection, Schema } from "./types.ts";
+import type { Collection, EntrySummary, Schema } from "./types.ts";
 
 interface RecordedRequest {
   readonly url: string;
@@ -183,4 +185,53 @@ Deno.test("ApiClient falls back to raw text when error body is not JSON", async 
   );
 
   assertEquals(err.status, 502);
+});
+
+Deno.test("filterEntries matches summary, slug, and drafts-only flag", () => {
+  const entries: readonly EntrySummary[] = [
+    { slug: "2026-12-23-launch", summary: "Launch post", hasDraft: true },
+    { slug: "2026-11-12-founded", summary: "FOALK founded", hasDraft: false },
+    { slug: "2026-12-01-notes", summary: "Release notes", hasDraft: true },
+  ];
+  const cases = [
+    {
+      query: "",
+      draftsOnly: false,
+      expected: ["2026-12-23-launch", "2026-11-12-founded", "2026-12-01-notes"],
+    },
+    { query: "", draftsOnly: true, expected: ["2026-12-23-launch", "2026-12-01-notes"] },
+    { query: "FOUNDED", draftsOnly: false, expected: ["2026-11-12-founded"] },
+    { query: "release", draftsOnly: true, expected: ["2026-12-01-notes"] },
+  ] as const;
+
+  for (const c of cases) {
+    const actual = filterEntries(entries, c.query, c.draftsOnly).map((e) => e.slug);
+
+    assertEquals(actual, [...c.expected]);
+  }
+});
+
+Deno.test("insertAtCursor inserts and replaces text with updated caret position", () => {
+  const cases = [
+    {
+      text: "Hello world",
+      start: 5,
+      end: 5,
+      snippet: "![img](/uploads/a.png)",
+      expected: { value: "Hello![img](/uploads/a.png) world", cursor: 27 },
+    },
+    {
+      text: "Hello old world",
+      start: 6,
+      end: 9,
+      snippet: "new",
+      expected: { value: "Hello new world", cursor: 9 },
+    },
+  ] as const;
+
+  for (const c of cases) {
+    const actual = insertAtCursor(c.text, c.start, c.end, c.snippet);
+
+    assertEquals(actual, c.expected);
+  }
 });
