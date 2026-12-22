@@ -31,12 +31,21 @@
 
     <div id="app-shell" class="shell" hidden>
       <aside class="sidebar">
-        <div class="brand">
-          <span class="brand-mark">U</span>
-          <div>
-            <strong>Udone CMS</strong>
-            <small id="site-id">local</small>
+        <div class="sidebar-header">
+          <div class="brand">
+            <span class="brand-mark">U</span>
+            <div>
+              <strong>Udone CMS</strong>
+              <small id="site-id">local</small>
+            </div>
           </div>
+          <button id="sidebar-collapse-btn" class="btn-icon" type="button" title="Collapse sidebar (Ctrl+\)" aria-label="Collapse sidebar" aria-expanded="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+              <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
+              <path d="M10.5 6l-2 2 2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
         </div>
         <div class="sidebar-section">
           <div class="sidebar-label">Collections</div>
@@ -70,7 +79,13 @@
       <main id="workspace" class="workspace">
         <header class="topbar">
           <div class="topbar-left">
-            <button id="focus-mode-btn" class="btn-ghost topbar-icon-btn" type="button" title="Toggle focus mode (Ctrl+Shift+F)" aria-pressed="false">Focus</button>
+            <button id="sidebar-expand-btn" class="btn-icon" type="button" title="Expand sidebar (Ctrl+\)" aria-label="Expand sidebar" hidden>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+                <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
+                <path d="M8.5 6l2 2-2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
             <span id="topbar-title" class="topbar-title">Udone CMS</span>
             <span id="dirty-indicator" class="dirty-dot" hidden>Unsaved</span>
           </div>

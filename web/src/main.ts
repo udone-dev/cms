@@ -56,7 +56,7 @@ interface AppState {
   entries: readonly EntrySummary[];
   searchQuery: string;
   draftsOnly: boolean;
-  focusMode: boolean;
+  sidebarCollapsed: boolean;
   toggleMarkdownPreview: (() => void) | null;
   data: Record<string, Record<string, unknown>>;
 }
@@ -81,7 +81,7 @@ const state: AppState = {
   entries: [],
   searchQuery: "",
   draftsOnly: false,
-  focusMode: false,
+  sidebarCollapsed: false,
   toggleMarkdownPreview: null,
   data: {},
 };
@@ -119,7 +119,8 @@ const els = {
   entryBadge: requireElement<HTMLElement>("entry-badge"),
   entryMeta: requireElement<HTMLElement>("entry-meta"),
   workspace: requireElement<HTMLElement>("workspace"),
-  focusModeBtn: requireElement<HTMLButtonElement>("focus-mode-btn"),
+  sidebarCollapseBtn: requireElement<HTMLButtonElement>("sidebar-collapse-btn"),
+  sidebarExpandBtn: requireElement<HTMLButtonElement>("sidebar-expand-btn"),
   topbarTitle: requireElement<HTMLElement>("topbar-title"),
   dirtyIndicator: requireElement<HTMLElement>("dirty-indicator"),
   i18nControls: requireElement<HTMLElement>("i18n-controls"),
@@ -203,12 +204,11 @@ function confirmDiscardUnsaved(): boolean {
   return confirm("You have unsaved changes. Discard them and switch?");
 }
 
-function setFocusMode(enabled: boolean): void {
-  state.focusMode = enabled;
-  els.appShell.classList.toggle("focus-mode", enabled);
-  els.focusModeBtn.classList.toggle("active", enabled);
-  els.focusModeBtn.setAttribute("aria-pressed", String(enabled));
-  els.focusModeBtn.textContent = enabled ? "Exit Focus" : "Focus";
+function setSidebarCollapsed(collapsed: boolean): void {
+  state.sidebarCollapsed = collapsed;
+  els.appShell.classList.toggle("sidebar-collapsed", collapsed);
+  els.sidebarExpandBtn.hidden = !collapsed;
+  els.sidebarCollapseBtn.setAttribute("aria-expanded", String(!collapsed));
 }
 
 function autoResize(ta: HTMLTextAreaElement): void {
@@ -1083,8 +1083,8 @@ function renderField(
         " Table  ·  ",
         el("code", {}, "Ctrl+P"),
         " Split preview  ·  ",
-        el("code", {}, "Ctrl+Shift+F"),
-        " Focus mode",
+        el("code", {}, "Ctrl+\\"),
+        " Toggle sidebar",
       );
 
       const syntaxBtn = el("button", {
@@ -1805,8 +1805,11 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
-els.focusModeBtn.addEventListener("click", () => {
-  setFocusMode(!state.focusMode);
+els.sidebarCollapseBtn.addEventListener("click", () => {
+  setSidebarCollapsed(true);
+});
+els.sidebarExpandBtn.addEventListener("click", () => {
+  setSidebarCollapsed(false);
 });
 els.form.addEventListener("input", () => markDirty());
 els.form.addEventListener("change", () => markDirty());
@@ -1826,9 +1829,9 @@ globalThis.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+  if (mod && !e.shiftKey && e.key === "\\") {
     e.preventDefault();
-    setFocusMode(!state.focusMode);
+    setSidebarCollapsed(!state.sidebarCollapsed);
     return;
   }
   if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && state.toggleMarkdownPreview !== null) {

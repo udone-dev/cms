@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
     <title>Udone CMS</title>
-    <link rel="stylesheet" href="./src/app.c350b467.css" />
+    <link rel="stylesheet" href="./src/app.bd715697.css" />
     <script type="importmap">{"imports":{"dompurify":"./udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs","marked":"./udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js"}}</script><link rel="modulepreload" href="./udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs" integrity="sha256-ceovq7Et1hQisyyWFW4nfgtmwbs4XLAqpMdXzXv0I6g="><link rel="modulepreload" href="./udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js" integrity="sha256-+BPfwbThDgYzYO17+n3NYtx79m+eNeyQZbt3YBZ/dvM=">
   </head>
   <body>
@@ -31,12 +31,21 @@
 
     <div id="app-shell" class="shell" hidden>
       <aside class="sidebar">
-        <div class="brand">
-          <span class="brand-mark">U</span>
-          <div>
-            <strong>Udone CMS</strong>
-            <small id="site-id">local</small>
+        <div class="sidebar-header">
+          <div class="brand">
+            <span class="brand-mark">U</span>
+            <div>
+              <strong>Udone CMS</strong>
+              <small id="site-id">local</small>
+            </div>
           </div>
+          <button id="sidebar-collapse-btn" class="btn-icon" type="button" title="Collapse sidebar (Ctrl+\)" aria-label="Collapse sidebar" aria-expanded="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+              <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
+              <path d="M10.5 6l-2 2 2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
         </div>
         <div class="sidebar-section">
           <div class="sidebar-label">Collections</div>
@@ -70,7 +79,13 @@
       <main id="workspace" class="workspace">
         <header class="topbar">
           <div class="topbar-left">
-            <button id="focus-mode-btn" class="btn-ghost topbar-icon-btn" type="button" title="Toggle focus mode (Ctrl+Shift+F)" aria-pressed="false">Focus</button>
+            <button id="sidebar-expand-btn" class="btn-icon" type="button" title="Expand sidebar (Ctrl+\)" aria-label="Expand sidebar" hidden>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+                <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
+                <path d="M8.5 6l2 2-2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
             <span id="topbar-title" class="topbar-title">Udone CMS</span>
             <span id="dirty-indicator" class="dirty-dot" hidden>Unsaved</span>
           </div>
@@ -97,6 +112,6 @@
         <form id="editor-form" class="editor-form" novalidate></form>
       </main>
     </div>
-    <script type="module" src="./src/main.a8bc8039.js"></script>
+    <script type="module" src="./src/main.bfde5156.js"></script>
   </body>
 </html>

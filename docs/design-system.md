@@ -43,5 +43,5 @@ Every grid layout in `app.css` follows three rules:
 
 - `--sidebar-w: 260px`
 - `--editor-max-w: 860px` (standard single-column Google Forms-inspired editing width)
-- `--focus-max-w: 1120px` (sidebar hidden via `.shell.focus-mode`)
+- `--expanded-max-w: 1120px` (sidebar collapsed via `.shell.sidebar-collapsed`)
 - `--compare-max-w: 1380px` (side-by-side Compare editing width)
