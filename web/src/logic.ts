@@ -106,50 +106,314 @@ export function renderSummaryTemplate(
   return out || fallback;
 }
 
+export interface MarkdownHeading {
+  readonly level: number;
+  readonly text: string;
+  readonly line: number;
+  readonly offset: number;
+}
+
 export function escapeHtml(str: string): string {
-  return str.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return str
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function escapeAttr(str: string): string {
+  return escapeHtml(str).replaceAll('"', "&quot;");
+}
+
+function splitTableRow(line: string): readonly string[] {
+  const trimmed = line.trim();
+  const inner = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+  return inner.split("|").map((cell) => cell.trim());
+}
+
+function isTableDelimiterLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
+  const cells = splitTableRow(trimmed);
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
+function isHorizontalRule(line: string): boolean {
+  return /^(?:---+|\*\*\*+|___+)$/.test(line.trim());
+}
+
+function isUnorderedListLine(line: string): boolean {
+  return /^[-*]\s+/.test(line);
+}
+
+function isOrderedListLine(line: string): boolean {
+  return /^\d+\.\s+/.test(line);
+}
+
+function isBlockquoteLine(line: string): boolean {
+  return /^>\s?/.test(line);
+}
+
+function isBlockStart(lines: readonly string[], index: number): boolean {
+  const line = lines[index] ?? "";
+  if (line.trim() === "") return true;
+  if (/^```/.test(line.trim())) return true;
+  if (/^:::(?:message(?:\s+alert)?|details(?:\s+.*)?)\s*$/.test(line.trim())) return true;
+  if (/^#{1,4}\s+/.test(line)) return true;
+  if (isHorizontalRule(line)) return true;
+  if (isUnorderedListLine(line) || isOrderedListLine(line) || isBlockquoteLine(line)) return true;
+  const next = lines[index + 1];
+  if (line.includes("|") && next !== undefined && isTableDelimiterLine(next)) return true;
+  return false;
+}
+
+function renderMarkdownBlocks(raw: string, baseLine: number): string {
+  const lines = raw.replaceAll("\r\n", "\n").split("\n");
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    const lineNo = baseLine + i;
+
+    if (trimmed === "") {
+      i++;
+      continue;
+    }
+
+    // Fenced code block (``` or ```lang or Zenn-style ```lang:filename).
+    const fenceMatch = /^```([^\s`]*)\s*$/.exec(trimmed);
+    if (fenceMatch !== null) {
+      const info = fenceMatch[1] ?? "";
+      const colonIdx = info.indexOf(":");
+      const filename = colonIdx >= 0 ? info.slice(colonIdx + 1) : "";
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && (lines[i] ?? "").trim() !== "```") {
+        codeLines.push(lines[i] ?? "");
+        i++;
+      }
+      if (i < lines.length && (lines[i] ?? "").trim() === "```") {
+        i++;
+      }
+      const header = filename !== ""
+        ? `<div class="md-code-filename">${escapeHtml(filename)}</div>`
+        : "";
+      out.push(
+        `<div class="md-code-block" data-line="${lineNo}">${header}<pre><code>${
+          escapeHtml(codeLines.join("\n"))
+        }</code></pre></div>`,
+      );
+      continue;
+    }
+
+    // Zenn callout container (:::message / :::message alert).
+    const messageMatch = /^:::message(?:\s+(alert))?\s*$/.exec(trimmed);
+    if (messageMatch !== null) {
+      const variant = messageMatch[1] === "alert" ? "alert" : "info";
+      const bodyStart = i + 1;
+      const innerLines: string[] = [];
+      i++;
+      while (i < lines.length && (lines[i] ?? "").trim() !== ":::") {
+        innerLines.push(lines[i] ?? "");
+        i++;
+      }
+      if (i < lines.length && (lines[i] ?? "").trim() === ":::") {
+        i++;
+      }
+      const innerHtml = renderMarkdownBlocks(innerLines.join("\n"), baseLine + bodyStart);
+      out.push(
+        `<aside class="md-callout md-callout-${variant}" data-line="${lineNo}">${innerHtml}</aside>`,
+      );
+      continue;
+    }
+
+    // Zenn collapsible details container (:::details Summary).
+    const detailsMatch = /^:::details(?:\s+(.*))?\s*$/.exec(trimmed);
+    if (detailsMatch !== null) {
+      const summaryText = (detailsMatch[1] ?? "").trim() || "Details";
+      const bodyStart = i + 1;
+      const innerLines: string[] = [];
+      i++;
+      while (i < lines.length && (lines[i] ?? "").trim() !== ":::") {
+        innerLines.push(lines[i] ?? "");
+        i++;
+      }
+      if (i < lines.length && (lines[i] ?? "").trim() === ":::") {
+        i++;
+      }
+      const innerHtml = renderMarkdownBlocks(innerLines.join("\n"), baseLine + bodyStart);
+      out.push(
+        `<details class="md-details" data-line="${lineNo}"><summary>${
+          formatInlineMarkdown(summaryText)
+        }</summary><div class="md-details-body">${innerHtml}</div></details>`,
+      );
+      continue;
+    }
+
+    // Headings (# .. ####).
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(line);
+    if (headingMatch !== null) {
+      const level = (headingMatch[1] ?? "#").length;
+      const text = (headingMatch[2] ?? "").trim();
+      out.push(`<h${level} data-line="${lineNo}">${formatInlineMarkdown(text)}</h${level}>`);
+      i++;
+      continue;
+    }
+
+    // Horizontal rule.
+    if (isHorizontalRule(line)) {
+      out.push(`<hr data-line="${lineNo}" />`);
+      i++;
+      continue;
+    }
+
+    // Pipe table.
+    const nextLine = lines[i + 1];
+    if (line.includes("|") && nextLine !== undefined && isTableDelimiterLine(nextLine)) {
+      const headerCells = splitTableRow(line);
+      const thead = `<thead><tr>${
+        headerCells.map((cell) => `<th>${formatInlineMarkdown(cell)}</th>`).join("")
+      }</tr></thead>`;
+      i += 2;
+      const bodyRows: string[] = [];
+      while (i < lines.length) {
+        const rowLine = lines[i] ?? "";
+        if (rowLine.trim() === "" || !rowLine.includes("|")) break;
+        const cells = splitTableRow(rowLine);
+        bodyRows.push(
+          `<tr>${cells.map((cell) => `<td>${formatInlineMarkdown(cell)}</td>`).join("")}</tr>`,
+        );
+        i++;
+      }
+      const tbody = bodyRows.length > 0 ? `<tbody>${bodyRows.join("")}</tbody>` : "";
+      out.push(
+        `<div class="md-table-wrap" data-line="${lineNo}"><table class="md-table">${thead}${tbody}</table></div>`,
+      );
+      continue;
+    }
+
+    // Unordered list.
+    if (isUnorderedListLine(line)) {
+      const items: string[] = [];
+      while (i < lines.length && isUnorderedListLine(lines[i] ?? "")) {
+        items.push(`<li>${formatInlineMarkdown((lines[i] ?? "").replace(/^[-*]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ul data-line="${lineNo}">${items.join("")}</ul>`);
+      continue;
+    }
+
+    // Ordered list.
+    if (isOrderedListLine(line)) {
+      const items: string[] = [];
+      while (i < lines.length && isOrderedListLine(lines[i] ?? "")) {
+        items.push(`<li>${formatInlineMarkdown((lines[i] ?? "").replace(/^\d+\.\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ol data-line="${lineNo}">${items.join("")}</ol>`);
+      continue;
+    }
+
+    // Blockquote.
+    if (isBlockquoteLine(line)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && isBlockquoteLine(lines[i] ?? "")) {
+        quoteLines.push(formatInlineMarkdown((lines[i] ?? "").replace(/^>\s?/, "")));
+        i++;
+      }
+      out.push(`<blockquote data-line="${lineNo}">${quoteLines.join("<br>")}</blockquote>`);
+      continue;
+    }
+
+    // Paragraph.
+    const paraLines: string[] = [];
+    while (i < lines.length && (lines[i] ?? "").trim() !== "") {
+      if (paraLines.length > 0 && isBlockStart(lines, i)) break;
+      paraLines.push(formatInlineMarkdown(lines[i] ?? ""));
+      i++;
+    }
+    out.push(`<p data-line="${lineNo}">${paraLines.join("<br>")}</p>`);
+  }
+
+  return out.join("");
 }
 
 export function renderMarkdownPreview(md: string): string {
-  const escaped = escapeHtml(md).replaceAll("\r\n", "\n");
-  const blocks = escaped.split(/\n{2,}/);
-  return blocks
-    .map((rawBlock) => {
-      const block = rawBlock.trim();
-      if (block === "") return "";
-      const lines = block.split("\n");
-      if (lines.every((l) => l.startsWith("- "))) {
-        const items = lines.map((l) => `<li>${formatInlineMarkdown(l.slice(2))}</li>`).join("");
-        return `<ul>${items}</ul>`;
+  return renderMarkdownBlocks(md, 0);
+}
+
+function formatInlineMarkdown(rawText: string): string {
+  const escaped = escapeHtml(rawText);
+  const segments = escaped.split(/(`[^`]+`)/g);
+  return segments
+    .map((segment, index) => {
+      if (index % 2 === 1) {
+        return `<code>${segment.slice(1, -1)}</code>`;
       }
-      if (lines.every((l) => l.startsWith("&gt; "))) {
-        const inner = lines.map((l) => formatInlineMarkdown(l.slice(5))).join("<br>");
-        return `<blockquote>${inner}</blockquote>`;
-      }
-      if (lines.length === 1) {
-        if (block.startsWith("### ")) return `<h3>${formatInlineMarkdown(block.slice(4))}</h3>`;
-        if (block.startsWith("## ")) return `<h2>${formatInlineMarkdown(block.slice(3))}</h2>`;
-        if (block.startsWith("# ")) return `<h1>${formatInlineMarkdown(block.slice(2))}</h1>`;
-      }
-      return `<p>${lines.map(formatInlineMarkdown).join("<br>")}</p>`;
+      return segment
+        .replace(
+          /!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g,
+          (_match, alt: string, src: string) => `<img src="${escapeAttr(src)}" alt="${alt}" />`,
+        )
+        .replace(
+          /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+          (_match, label: string, href: string) =>
+            `<a href="${escapeAttr(href)}" target="_blank" rel="noopener">${label}</a>`,
+        )
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
     })
-    .filter((b) => b !== "")
     .join("");
 }
 
-function formatInlineMarkdown(text: string): string {
-  return text
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(
-      /!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g,
-      '<img src="$2" alt="$1" />',
-    )
-    .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      '<a href="$2" target="_blank" rel="noopener">$1</a>',
-    )
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+export function extractMarkdownHeadings(md: string): readonly MarkdownHeading[] {
+  const normalized = md.replaceAll("\r\n", "\n");
+  const lines = normalized.split("\n");
+  const headings: MarkdownHeading[] = [];
+  let inCodeBlock = false;
+  let offset = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (/^```/.test(trimmed)) {
+      inCodeBlock = !inCodeBlock;
+    } else if (!inCodeBlock) {
+      const match = /^(#{1,4})\s+(.+)$/.exec(line);
+      if (match !== null) {
+        const level = (match[1] ?? "#").length;
+        const text = (match[2] ?? "").trim();
+        if (text !== "") {
+          headings.push({ level, text, line: i, offset });
+        }
+      }
+    }
+    offset += line.length + 1;
+  }
+
+  return headings;
+}
+
+export function estimateReadingMinutes(text: string): number {
+  const chars = countChars(text.trim());
+  if (chars === 0) return 0;
+  return Math.max(1, Math.ceil(chars / 500));
+}
+
+export function computeSyncedScrollTop(
+  sourceScrollTop: number,
+  sourceScrollHeight: number,
+  sourceClientHeight: number,
+  targetScrollHeight: number,
+  targetClientHeight: number,
+): number {
+  const sourceMax = sourceScrollHeight - sourceClientHeight;
+  const targetMax = targetScrollHeight - targetClientHeight;
+  if (sourceMax <= 0 || targetMax <= 0) return 0;
+  const ratio = Math.max(0, Math.min(1, sourceScrollTop / sourceMax));
+  return Math.round(ratio * targetMax);
 }
 
 export function getCollectionLocales(col: Collection, schema: Schema): readonly string[] {

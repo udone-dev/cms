@@ -83,31 +83,229 @@ function renderSummaryTemplate(tmpl, obj, fallback) {
 function escapeHtml(str) {
   return str.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
-function renderMarkdownPreview(md) {
-  const escaped = escapeHtml(md).replaceAll("\r\n", "\n");
-  const blocks = escaped.split(/\n{2,}/);
-  return blocks.map((rawBlock) => {
-    const block = rawBlock.trim();
-    if (block === "") return "";
-    const lines = block.split("\n");
-    if (lines.every((l) => l.startsWith("- "))) {
-      const items = lines.map((l) => `<li>${formatInlineMarkdown(l.slice(2))}</li>`).join("");
-      return `<ul>${items}</ul>`;
-    }
-    if (lines.every((l) => l.startsWith("&gt; "))) {
-      const inner = lines.map((l) => formatInlineMarkdown(l.slice(5))).join("<br>");
-      return `<blockquote>${inner}</blockquote>`;
-    }
-    if (lines.length === 1) {
-      if (block.startsWith("### ")) return `<h3>${formatInlineMarkdown(block.slice(4))}</h3>`;
-      if (block.startsWith("## ")) return `<h2>${formatInlineMarkdown(block.slice(3))}</h2>`;
-      if (block.startsWith("# ")) return `<h1>${formatInlineMarkdown(block.slice(2))}</h1>`;
-    }
-    return `<p>${lines.map(formatInlineMarkdown).join("<br>")}</p>`;
-  }).filter((b) => b !== "").join("");
+function escapeAttr(str) {
+  return escapeHtml(str).replaceAll('"', "&quot;");
 }
-function formatInlineMarkdown(text) {
-  return text.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, '<img src="$2" alt="$1" />').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
+function splitTableRow(line) {
+  const trimmed = line.trim();
+  const inner = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+  return inner.split("|").map((cell) => cell.trim());
+}
+function isTableDelimiterLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|") && !trimmed.includes("-")) return false;
+  const cells = splitTableRow(trimmed);
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+function isHorizontalRule(line) {
+  return /^(?:---+|\*\*\*+|___+)$/.test(line.trim());
+}
+function isUnorderedListLine(line) {
+  return /^[-*]\s+/.test(line);
+}
+function isOrderedListLine(line) {
+  return /^\d+\.\s+/.test(line);
+}
+function isBlockquoteLine(line) {
+  return /^>\s?/.test(line);
+}
+function isBlockStart(lines, index) {
+  const line = lines[index] ?? "";
+  if (line.trim() === "") return true;
+  if (/^```/.test(line.trim())) return true;
+  if (/^:::(?:message(?:\s+alert)?|details(?:\s+.*)?)\s*$/.test(line.trim())) return true;
+  if (/^#{1,4}\s+/.test(line)) return true;
+  if (isHorizontalRule(line)) return true;
+  if (isUnorderedListLine(line) || isOrderedListLine(line) || isBlockquoteLine(line)) return true;
+  const next = lines[index + 1];
+  if (line.includes("|") && next !== void 0 && isTableDelimiterLine(next)) return true;
+  return false;
+}
+function renderMarkdownBlocks(raw, baseLine) {
+  const lines = raw.replaceAll("\r\n", "\n").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    const lineNo = baseLine + i;
+    if (trimmed === "") {
+      i++;
+      continue;
+    }
+    const fenceMatch = /^```([^\s`]*)\s*$/.exec(trimmed);
+    if (fenceMatch !== null) {
+      const info = fenceMatch[1] ?? "";
+      const colonIdx = info.indexOf(":");
+      const filename = colonIdx >= 0 ? info.slice(colonIdx + 1) : "";
+      const codeLines = [];
+      i++;
+      while (i < lines.length && (lines[i] ?? "").trim() !== "```") {
+        codeLines.push(lines[i] ?? "");
+        i++;
+      }
+      if (i < lines.length && (lines[i] ?? "").trim() === "```") {
+        i++;
+      }
+      const header = filename !== "" ? `<div class="md-code-filename">${escapeHtml(filename)}</div>` : "";
+      out.push(`<div class="md-code-block" data-line="${lineNo}">${header}<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre></div>`);
+      continue;
+    }
+    const messageMatch = /^:::message(?:\s+(alert))?\s*$/.exec(trimmed);
+    if (messageMatch !== null) {
+      const variant = messageMatch[1] === "alert" ? "alert" : "info";
+      const bodyStart = i + 1;
+      const innerLines = [];
+      i++;
+      while (i < lines.length && (lines[i] ?? "").trim() !== ":::") {
+        innerLines.push(lines[i] ?? "");
+        i++;
+      }
+      if (i < lines.length && (lines[i] ?? "").trim() === ":::") {
+        i++;
+      }
+      const innerHtml = renderMarkdownBlocks(innerLines.join("\n"), baseLine + bodyStart);
+      out.push(`<aside class="md-callout md-callout-${variant}" data-line="${lineNo}">${innerHtml}</aside>`);
+      continue;
+    }
+    const detailsMatch = /^:::details(?:\s+(.*))?\s*$/.exec(trimmed);
+    if (detailsMatch !== null) {
+      const summaryText = (detailsMatch[1] ?? "").trim() || "Details";
+      const bodyStart = i + 1;
+      const innerLines = [];
+      i++;
+      while (i < lines.length && (lines[i] ?? "").trim() !== ":::") {
+        innerLines.push(lines[i] ?? "");
+        i++;
+      }
+      if (i < lines.length && (lines[i] ?? "").trim() === ":::") {
+        i++;
+      }
+      const innerHtml = renderMarkdownBlocks(innerLines.join("\n"), baseLine + bodyStart);
+      out.push(`<details class="md-details" data-line="${lineNo}"><summary>${formatInlineMarkdown(summaryText)}</summary><div class="md-details-body">${innerHtml}</div></details>`);
+      continue;
+    }
+    const headingMatch = /^(#{1,4})\s+(.+)$/.exec(line);
+    if (headingMatch !== null) {
+      const level = (headingMatch[1] ?? "#").length;
+      const text = (headingMatch[2] ?? "").trim();
+      out.push(`<h${level} data-line="${lineNo}">${formatInlineMarkdown(text)}</h${level}>`);
+      i++;
+      continue;
+    }
+    if (isHorizontalRule(line)) {
+      out.push(`<hr data-line="${lineNo}" />`);
+      i++;
+      continue;
+    }
+    const nextLine = lines[i + 1];
+    if (line.includes("|") && nextLine !== void 0 && isTableDelimiterLine(nextLine)) {
+      const headerCells = splitTableRow(line);
+      const thead = `<thead><tr>${headerCells.map((cell) => `<th>${formatInlineMarkdown(cell)}</th>`).join("")}</tr></thead>`;
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length) {
+        const rowLine = lines[i] ?? "";
+        if (rowLine.trim() === "" || !rowLine.includes("|")) break;
+        const cells = splitTableRow(rowLine);
+        bodyRows.push(`<tr>${cells.map((cell) => `<td>${formatInlineMarkdown(cell)}</td>`).join("")}</tr>`);
+        i++;
+      }
+      const tbody = bodyRows.length > 0 ? `<tbody>${bodyRows.join("")}</tbody>` : "";
+      out.push(`<div class="md-table-wrap" data-line="${lineNo}"><table class="md-table">${thead}${tbody}</table></div>`);
+      continue;
+    }
+    if (isUnorderedListLine(line)) {
+      const items = [];
+      while (i < lines.length && isUnorderedListLine(lines[i] ?? "")) {
+        items.push(`<li>${formatInlineMarkdown((lines[i] ?? "").replace(/^[-*]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ul data-line="${lineNo}">${items.join("")}</ul>`);
+      continue;
+    }
+    if (isOrderedListLine(line)) {
+      const items = [];
+      while (i < lines.length && isOrderedListLine(lines[i] ?? "")) {
+        items.push(`<li>${formatInlineMarkdown((lines[i] ?? "").replace(/^\d+\.\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ol data-line="${lineNo}">${items.join("")}</ol>`);
+      continue;
+    }
+    if (isBlockquoteLine(line)) {
+      const quoteLines = [];
+      while (i < lines.length && isBlockquoteLine(lines[i] ?? "")) {
+        quoteLines.push(formatInlineMarkdown((lines[i] ?? "").replace(/^>\s?/, "")));
+        i++;
+      }
+      out.push(`<blockquote data-line="${lineNo}">${quoteLines.join("<br>")}</blockquote>`);
+      continue;
+    }
+    const paraLines = [];
+    while (i < lines.length && (lines[i] ?? "").trim() !== "") {
+      if (paraLines.length > 0 && isBlockStart(lines, i)) break;
+      paraLines.push(formatInlineMarkdown(lines[i] ?? ""));
+      i++;
+    }
+    out.push(`<p data-line="${lineNo}">${paraLines.join("<br>")}</p>`);
+  }
+  return out.join("");
+}
+function renderMarkdownPreview(md) {
+  return renderMarkdownBlocks(md, 0);
+}
+function formatInlineMarkdown(rawText) {
+  const escaped = escapeHtml(rawText);
+  const segments = escaped.split(/(`[^`]+`)/g);
+  return segments.map((segment, index) => {
+    if (index % 2 === 1) {
+      return `<code>${segment.slice(1, -1)}</code>`;
+    }
+    return segment.replace(/!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, (_match, alt, src) => `<img src="${escapeAttr(src)}" alt="${alt}" />`).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_match, label, href) => `<a href="${escapeAttr(href)}" target="_blank" rel="noopener">${label}</a>`).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/~~([^~]+)~~/g, "<del>$1</del>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
+  }).join("");
+}
+function extractMarkdownHeadings(md) {
+  const normalized = md.replaceAll("\r\n", "\n");
+  const lines = normalized.split("\n");
+  const headings = [];
+  let inCodeBlock = false;
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const trimmed = line.trim();
+    if (/^```/.test(trimmed)) {
+      inCodeBlock = !inCodeBlock;
+    } else if (!inCodeBlock) {
+      const match = /^(#{1,4})\s+(.+)$/.exec(line);
+      if (match !== null) {
+        const level = (match[1] ?? "#").length;
+        const text = (match[2] ?? "").trim();
+        if (text !== "") {
+          headings.push({
+            level,
+            text,
+            line: i,
+            offset
+          });
+        }
+      }
+    }
+    offset += line.length + 1;
+  }
+  return headings;
+}
+function estimateReadingMinutes(text) {
+  const chars = countChars(text.trim());
+  if (chars === 0) return 0;
+  return Math.max(1, Math.ceil(chars / 500));
+}
+function computeSyncedScrollTop(sourceScrollTop, sourceScrollHeight, sourceClientHeight, targetScrollHeight, targetClientHeight) {
+  const sourceMax = sourceScrollHeight - sourceClientHeight;
+  const targetMax = targetScrollHeight - targetClientHeight;
+  if (sourceMax <= 0 || targetMax <= 0) return 0;
+  const ratio = Math.max(0, Math.min(1, sourceScrollTop / sourceMax));
+  return Math.round(ratio * targetMax);
 }
 function getCollectionLocales(col, schema) {
   const locales = schema.i18n?.locales;
@@ -206,6 +404,8 @@ var state = {
   entries: [],
   searchQuery: "",
   draftsOnly: false,
+  focusMode: false,
+  toggleMarkdownPreview: null,
   data: {}
 };
 var api = new ApiClient();
@@ -239,6 +439,7 @@ var els = {
   entryBadge: requireElement("entry-badge"),
   entryMeta: requireElement("entry-meta"),
   workspace: requireElement("workspace"),
+  focusModeBtn: requireElement("focus-mode-btn"),
   topbarTitle: requireElement("topbar-title"),
   dirtyIndicator: requireElement("dirty-indicator"),
   i18nControls: requireElement("i18n-controls"),
@@ -305,6 +506,17 @@ function markDirty() {
 function clearDirty() {
   state.dirty = false;
   els.dirtyIndicator.hidden = true;
+}
+function confirmDiscardUnsaved() {
+  if (!state.dirty) return true;
+  return confirm("You have unsaved changes. Discard them and switch?");
+}
+function setFocusMode(enabled) {
+  state.focusMode = enabled;
+  els.appShell.classList.toggle("focus-mode", enabled);
+  els.focusModeBtn.classList.toggle("active", enabled);
+  els.focusModeBtn.setAttribute("aria-pressed", String(enabled));
+  els.focusModeBtn.textContent = enabled ? "Exit Focus" : "Focus";
 }
 function autoResize(ta) {
   ta.style.height = "auto";
@@ -540,6 +752,8 @@ function renderCollections() {
     type: "button",
     class: `nav-item ${state.collection?.name === col.name ? "active" : ""}`,
     onClick: () => {
+      if (state.collection?.name === col.name) return;
+      if (!confirmDiscardUnsaved()) return;
       void selectCollection(col.name);
     }
   }, col.label || col.name)));
@@ -581,6 +795,8 @@ function renderEntries(entries) {
     type: "button",
     class: `nav-item ${state.slug === entry.slug ? "active" : ""}`,
     onClick: () => {
+      if (state.slug === entry.slug && !state.isNew) return;
+      if (!confirmDiscardUnsaved()) return;
       void selectEntry(entry.slug);
     }
   }, el("div", {
@@ -622,6 +838,7 @@ async function selectEntry(slug) {
   renderEditor();
 }
 function startNewEntry() {
+  if (!confirmDiscardUnsaved()) return;
   const col = state.collection;
   const promptText = col?.slug ? `New entry slug (optional; leave blank to generate from "${col.slug}"):` : "New entry slug (letters, numbers, -, _):";
   const slug = prompt(promptText);
@@ -766,6 +983,7 @@ function renderEditor() {
   updateBadgesAndActions();
   renderLocaleTabs();
   renderReferencePane();
+  state.toggleMarkdownPreview = null;
   els.form.replaceChildren(...col.fields.map((field) => renderField(field, doc, true)));
 }
 function renderField(field, container, topLevel) {
@@ -801,34 +1019,94 @@ function renderField(field, container, topLevel) {
     }
     case "markdown": {
       let mode = "edit";
+      let outlineOpen = false;
+      let cheatsheetOpen = false;
+      let syncRafPending = false;
+      const formatStats = (text) => {
+        const chars = countChars(text);
+        if (chars === 0) return "0 chars";
+        const mins = estimateReadingMinutes(text);
+        return `${chars} chars \xB7 ~${mins} min read`;
+      };
       const preview = el("div", {
         class: "md-preview",
         hidden: true
       });
-      const counter = el("span", {}, `${countChars(toStringValue(value))} chars`);
+      const counter = el("span", {}, formatStats(toStringValue(value)));
+      const outlinePanel = el("nav", {
+        class: "md-outline",
+        "aria-label": "Document outline",
+        hidden: true
+      });
+      const outlineBtn = el("button", {
+        type: "button",
+        class: "btn-ghost",
+        hidden: true
+      }, "Outline");
       const textarea = el("textarea", {
         class: "md-area",
         onInput: (e) => {
           const target = e.target;
           container[field.name] = target.value;
-          counter.textContent = `${countChars(target.value)} chars`;
+          counter.textContent = formatStats(target.value);
           markDirty();
+          updateOutline(target.value);
           if (mode !== "edit") {
             preview.innerHTML = renderMarkdownPreview(target.value);
           }
         }
       }, toStringValue(value));
+      const updateOutline = (md) => {
+        const headings = extractMarkdownHeadings(md);
+        outlineBtn.hidden = headings.length === 0;
+        outlineBtn.textContent = `Outline (${headings.length})`;
+        if (headings.length === 0) {
+          outlineOpen = false;
+          outlinePanel.hidden = true;
+          outlinePanel.replaceChildren();
+          return;
+        }
+        outlinePanel.replaceChildren(...headings.map((h) => el("button", {
+          type: "button",
+          class: `md-outline-item level-${Math.min(4, Math.max(1, h.level))}`,
+          onClick: () => {
+            textarea.focus();
+            textarea.setSelectionRange(h.offset, h.offset);
+            const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
+            const totalLen = Math.max(1, textarea.value.length);
+            textarea.scrollTop = Math.round(h.offset / totalLen * maxScroll);
+            if (mode !== "edit") {
+              const targetEl = preview.querySelector(`[data-line="${h.line}"]`);
+              if (targetEl instanceof HTMLElement) {
+                targetEl.scrollIntoView({
+                  block: "nearest",
+                  behavior: "smooth"
+                });
+              }
+            }
+          }
+        }, h.text)));
+      };
+      outlineBtn.addEventListener("click", () => {
+        outlineOpen = !outlineOpen;
+        outlinePanel.hidden = !outlineOpen;
+        outlineBtn.classList.toggle("active", outlineOpen);
+      });
+      const refreshMarkdownState = (nextValue) => {
+        container[field.name] = nextValue;
+        counter.textContent = formatStats(nextValue);
+        markDirty();
+        updateOutline(nextValue);
+        if (mode !== "edit") {
+          preview.innerHTML = renderMarkdownPreview(nextValue);
+        }
+      };
       const applyEdit = (before, after, placeholder) => {
         const next = wrapSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, before, after, placeholder);
         textarea.value = next.value;
         textarea.focus();
         textarea.setSelectionRange(next.cursor, next.cursor);
-        container[field.name] = next.value;
-        counter.textContent = `${countChars(next.value)} chars`;
-        markDirty();
-        if (mode !== "edit") {
-          preview.innerHTML = renderMarkdownPreview(next.value);
-        }
+        refreshMarkdownState(next.value);
       };
       const uploadInlineImage = async (file) => {
         try {
@@ -842,12 +1120,7 @@ function renderField(field, container, topLevel) {
           const next = insertAtCursor(textarea.value, textarea.selectionStart, textarea.selectionEnd, snippet);
           textarea.value = next.value;
           textarea.setSelectionRange(next.cursor, next.cursor);
-          container[field.name] = next.value;
-          counter.textContent = `${countChars(next.value)} chars`;
-          markDirty();
-          if (mode !== "edit") {
-            preview.innerHTML = renderMarkdownPreview(next.value);
-          }
+          refreshMarkdownState(next.value);
           showStatus(`Uploaded ${res.url}`, "ok");
         } catch (err) {
           showStatus(`Upload failed: ${errorMessage(err)}`, "err");
@@ -863,6 +1136,20 @@ function renderField(field, container, topLevel) {
           if (file !== void 0) void uploadInlineImage(file);
         }
       });
+      const cheatsheet = el("div", {
+        class: "md-cheatsheet",
+        hidden: true
+      }, el("code", {}, "```ts:app.ts"), " Code block with filename  \xB7  ", el("code", {}, ":::message"), " Callout  \xB7  ", el("code", {}, ":::message alert"), " Alert  \xB7  ", el("code", {}, ":::details Summary"), " Accordion  \xB7  ", el("code", {}, "| A | B |"), " Table  \xB7  ", el("code", {}, "Ctrl+P"), " Split preview  \xB7  ", el("code", {}, "Ctrl+Shift+F"), " Focus mode");
+      const syntaxBtn = el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        title: "Toggle Markdown syntax guide",
+        onClick: () => {
+          cheatsheetOpen = !cheatsheetOpen;
+          cheatsheet.hidden = !cheatsheetOpen;
+          syntaxBtn.classList.toggle("active", cheatsheetOpen);
+        }
+      }, "?");
       const formatBar = el("div", {
         class: "md-format-bar"
       }, el("button", {
@@ -884,6 +1171,10 @@ function renderField(field, container, topLevel) {
       }, "Code"), el("button", {
         type: "button",
         class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("```ts:example.ts\n", "\n```", "// code")
+      }, "Code Block"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
         onClick: () => applyEdit("[", "](https://)", "link")
       }, "Link"), el("button", {
         type: "button",
@@ -892,8 +1183,32 @@ function renderField(field, container, topLevel) {
       }, "List"), el("button", {
         type: "button",
         class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit(":::message\n", "\n:::", "Note")
+      }, "Message"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit(":::message alert\n", "\n:::", "Important notice")
+      }, "Alert"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit(":::details Summary\n", "\n:::", "Hidden content")
+      }, "Details"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("| Column 1 | Column 2 |\n| --- | --- |\n| ", " | Value 2 |", "Value 1")
+      }, "Table"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
         onClick: () => inlineImageInput.click()
-      }, "Image"), inlineImageInput);
+      }, "Image"), syntaxBtn, inlineImageInput);
+      textarea.addEventListener("scroll", () => {
+        if (mode !== "split" || syncRafPending) return;
+        syncRafPending = true;
+        globalThis.requestAnimationFrame(() => {
+          syncRafPending = false;
+          preview.scrollTop = computeSyncedScrollTop(textarea.scrollTop, textarea.scrollHeight, textarea.clientHeight, preview.scrollHeight, preview.clientHeight);
+        });
+      });
       textarea.addEventListener("dragover", (e) => {
         e.preventDefault();
       });
@@ -937,9 +1252,17 @@ function renderField(field, container, topLevel) {
         textarea.hidden = mode === "preview";
         preview.hidden = mode === "edit";
         formatBar.hidden = mode === "preview";
+        if (mode === "preview") {
+          cheatsheet.hidden = true;
+        } else if (cheatsheetOpen) {
+          cheatsheet.hidden = false;
+        }
         wrap.className = mode === "split" ? "md-editor-wrap md-split" : "md-editor-wrap";
         if (mode !== "edit") {
           preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+          if (mode === "split") {
+            preview.scrollTop = computeSyncedScrollTop(textarea.scrollTop, textarea.scrollHeight, textarea.clientHeight, preview.scrollHeight, preview.clientHeight);
+          }
         }
         editBtn.disabled = mode === "edit";
         splitBtn.disabled = mode === "split";
@@ -948,6 +1271,12 @@ function renderField(field, container, topLevel) {
       editBtn.addEventListener("click", () => setMode("edit"));
       splitBtn.addEventListener("click", () => setMode("split"));
       prevBtn.addEventListener("click", () => setMode("preview"));
+      if (state.toggleMarkdownPreview === null) {
+        state.toggleMarkdownPreview = () => {
+          setMode(mode === "split" ? "edit" : "split");
+        };
+      }
+      updateOutline(toStringValue(value));
       setMode("edit");
       return el("div", {
         class: wrapperClass
@@ -955,7 +1284,7 @@ function renderField(field, container, topLevel) {
         class: "sidebar-row"
       }, label, el("div", {
         class: "md-toolbar"
-      }, editBtn, splitBtn, prevBtn)), hint, formatBar, wrap, el("div", {
+      }, outlineBtn, editBtn, splitBtn, prevBtn)), hint, outlinePanel, formatBar, cheatsheet, wrap, el("div", {
         class: "card-footer"
       }, counter));
     }
@@ -1410,6 +1739,9 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
+els.focusModeBtn.addEventListener("click", () => {
+  setFocusMode(!state.focusMode);
+});
 els.form.addEventListener("input", () => markDirty());
 els.form.addEventListener("change", () => markDirty());
 globalThis.addEventListener("beforeunload", (e) => {
@@ -1418,13 +1750,24 @@ globalThis.addEventListener("beforeunload", (e) => {
   }
 });
 globalThis.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "s") {
     e.preventDefault();
     if (state.draftsEnabled && !state.isNew) {
       void saveDraft();
     } else {
       void publishCurrent();
     }
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    setFocusMode(!state.focusMode);
+    return;
+  }
+  if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && state.toggleMarkdownPreview !== null) {
+    e.preventDefault();
+    state.toggleMarkdownPreview();
   }
 });
 void init();

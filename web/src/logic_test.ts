@@ -4,7 +4,10 @@ import {
   ApiError,
   base64urlToBytes,
   bytesToBase64url,
+  computeSyncedScrollTop,
   countChars,
+  estimateReadingMinutes,
+  extractMarkdownHeadings,
   filterEntries,
   getCollectionLocales,
   getLocaleStatus,
@@ -131,21 +134,158 @@ Deno.test("getCollectionLocales orders default locale first", () => {
   assertEquals(getCollectionLocales(plainCol, schema), ["default"]);
 });
 
-Deno.test("renderMarkdownPreview escapes HTML and renders markdown blocks", () => {
+Deno.test("renderMarkdownPreview escapes HTML across paragraphs, headings, and lists", () => {
   const raw = [
-    "# Title",
-    "<script>alert(1)</script> **bold** *italic* `code` [site](https://foalk.co.jp)",
+    "# Title <script>alert(1)</script>",
+    "<script>alert(1)</script> **bold** *italic* ~~old~~ `**code**` [site](https://foalk.co.jp)",
     "![logo](/uploads/logo.png)",
     "> Quote line",
     "- First\n- Second",
+    "1. One\n2. Two",
+    "---",
   ].join("\n\n");
 
   const html = renderMarkdownPreview(raw);
 
   assertEquals(
     html,
-    '<h1>Title</h1><p>&lt;script&gt;alert(1)&lt;/script&gt; <strong>bold</strong> <em>italic</em> <code>code</code> <a href="https://foalk.co.jp" target="_blank" rel="noopener">site</a></p><p><img src="/uploads/logo.png" alt="logo" /></p><blockquote>Quote line</blockquote><ul><li>First</li><li>Second</li></ul>',
+    '<h1 data-line="0">Title &lt;script&gt;alert(1)&lt;/script&gt;</h1><p data-line="2">&lt;script&gt;alert(1)&lt;/script&gt; <strong>bold</strong> <em>italic</em> <del>old</del> <code>**code**</code> <a href="https://foalk.co.jp" target="_blank" rel="noopener">site</a></p><p data-line="4"><img src="/uploads/logo.png" alt="logo" /></p><blockquote data-line="6">Quote line</blockquote><ul data-line="8"><li>First</li><li>Second</li></ul><ol data-line="11"><li>One</li><li>Two</li></ol><hr data-line="14" />',
   );
+});
+
+Deno.test("renderMarkdownPreview renders fenced code blocks with optional filenames", () => {
+  const raw = [
+    "```ts:app.ts",
+    "const x = '<tag>'; // **not bold**",
+    "```",
+    "",
+    "```",
+    "plain",
+    "```",
+  ].join("\n");
+
+  const html = renderMarkdownPreview(raw);
+
+  assertEquals(
+    html,
+    '<div class="md-code-block" data-line="0"><div class="md-code-filename">app.ts</div><pre><code>const x = \'&lt;tag&gt;\'; // **not bold**</code></pre></div><div class="md-code-block" data-line="4"><pre><code>plain</code></pre></div>',
+  );
+});
+
+Deno.test("renderMarkdownPreview renders Zenn message, alert, and details containers", () => {
+  const raw = [
+    ":::message",
+    "Info note",
+    ":::",
+    "",
+    ":::message alert",
+    "Warning note",
+    ":::",
+    "",
+    ":::details More <b>info</b>",
+    "Hidden body",
+    ":::",
+  ].join("\n");
+
+  const html = renderMarkdownPreview(raw);
+
+  assertEquals(
+    html,
+    '<aside class="md-callout md-callout-info" data-line="0"><p data-line="1">Info note</p></aside><aside class="md-callout md-callout-alert" data-line="4"><p data-line="5">Warning note</p></aside><details class="md-details" data-line="8"><summary>More &lt;b&gt;info&lt;/b&gt;</summary><div class="md-details-body"><p data-line="9">Hidden body</p></div></details>',
+  );
+});
+
+Deno.test("renderMarkdownPreview renders pipe tables with escaped cells", () => {
+  const raw = [
+    "| Name | Role |",
+    "| --- | --- |",
+    "| Alice | **Admin** |",
+    "| <Bob> | Editor |",
+  ].join("\n");
+
+  const html = renderMarkdownPreview(raw);
+
+  assertEquals(
+    html,
+    '<div class="md-table-wrap" data-line="0"><table class="md-table"><thead><tr><th>Name</th><th>Role</th></tr></thead><tbody><tr><td>Alice</td><td><strong>Admin</strong></td></tr><tr><td>&lt;Bob&gt;</td><td>Editor</td></tr></tbody></table></div>',
+  );
+});
+
+Deno.test("extractMarkdownHeadings collects headings and ignores fenced code blocks", () => {
+  const md = [
+    "# Intro",
+    "```bash",
+    "# comment in code",
+    "```",
+    "## Setup",
+    "### Step 1",
+  ].join("\n");
+
+  const headings = extractMarkdownHeadings(md);
+
+  assertEquals(headings, [
+    { level: 1, text: "Intro", line: 0, offset: 0 },
+    { level: 2, text: "Setup", line: 4, offset: 38 },
+    { level: 3, text: "Step 1", line: 5, offset: 47 },
+  ]);
+});
+
+Deno.test("estimateReadingMinutes computes reading duration from character count", () => {
+  const cases = [
+    { text: "", expected: 0 },
+    { text: "   ", expected: 0 },
+    { text: "Short note", expected: 1 },
+    { text: "a".repeat(1200), expected: 3 },
+  ] as const;
+
+  for (const c of cases) {
+    const actual = estimateReadingMinutes(c.text);
+
+    assertEquals(actual, c.expected);
+  }
+});
+
+Deno.test("computeSyncedScrollTop maps source scroll ratio and handles non-scrollable panes", () => {
+  const cases = [
+    {
+      scrollTop: 0,
+      srcH: 1000,
+      srcC: 400,
+      dstH: 1600,
+      dstC: 400,
+      expected: 0,
+    },
+    {
+      scrollTop: 300,
+      srcH: 1000,
+      srcC: 400,
+      dstH: 1600,
+      dstC: 400,
+      expected: 600,
+    },
+    {
+      scrollTop: 600,
+      srcH: 1000,
+      srcC: 400,
+      dstH: 1600,
+      dstC: 400,
+      expected: 1200,
+    },
+    {
+      scrollTop: 100,
+      srcH: 400,
+      srcC: 400,
+      dstH: 1600,
+      dstC: 400,
+      expected: 0,
+    },
+  ] as const;
+
+  for (const c of cases) {
+    const actual = computeSyncedScrollTop(c.scrollTop, c.srcH, c.srcC, c.dstH, c.dstC);
+
+    assertEquals(actual, c.expected);
+  }
 });
 
 Deno.test("ApiClient omits CSRF header on GET requests", async () => {

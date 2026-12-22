@@ -2,7 +2,10 @@ import {
   ApiClient,
   base64urlToBytes,
   bytesToBase64url,
+  computeSyncedScrollTop,
   countChars,
+  estimateReadingMinutes,
+  extractMarkdownHeadings,
   filterEntries,
   getCollectionLocales,
   getLocaleStatus,
@@ -49,6 +52,8 @@ interface AppState {
   entries: readonly EntrySummary[];
   searchQuery: string;
   draftsOnly: boolean;
+  focusMode: boolean;
+  toggleMarkdownPreview: (() => void) | null;
   data: Record<string, Record<string, unknown>>;
 }
 
@@ -72,6 +77,8 @@ const state: AppState = {
   entries: [],
   searchQuery: "",
   draftsOnly: false,
+  focusMode: false,
+  toggleMarkdownPreview: null,
   data: {},
 };
 
@@ -108,6 +115,7 @@ const els = {
   entryBadge: requireElement<HTMLElement>("entry-badge"),
   entryMeta: requireElement<HTMLElement>("entry-meta"),
   workspace: requireElement<HTMLElement>("workspace"),
+  focusModeBtn: requireElement<HTMLButtonElement>("focus-mode-btn"),
   topbarTitle: requireElement<HTMLElement>("topbar-title"),
   dirtyIndicator: requireElement<HTMLElement>("dirty-indicator"),
   i18nControls: requireElement<HTMLElement>("i18n-controls"),
@@ -186,6 +194,19 @@ function markDirty(): void {
 function clearDirty(): void {
   state.dirty = false;
   els.dirtyIndicator.hidden = true;
+}
+
+function confirmDiscardUnsaved(): boolean {
+  if (!state.dirty) return true;
+  return confirm("You have unsaved changes. Discard them and switch?");
+}
+
+function setFocusMode(enabled: boolean): void {
+  state.focusMode = enabled;
+  els.appShell.classList.toggle("focus-mode", enabled);
+  els.focusModeBtn.classList.toggle("active", enabled);
+  els.focusModeBtn.setAttribute("aria-pressed", String(enabled));
+  els.focusModeBtn.textContent = enabled ? "Exit Focus" : "Focus";
 }
 
 function autoResize(ta: HTMLTextAreaElement): void {
@@ -436,6 +457,8 @@ function renderCollections(): void {
           type: "button",
           class: `nav-item ${state.collection?.name === col.name ? "active" : ""}`,
           onClick: () => {
+            if (state.collection?.name === col.name) return;
+            if (!confirmDiscardUnsaved()) return;
             void selectCollection(col.name);
           },
         },
@@ -491,6 +514,8 @@ function renderEntries(entries: readonly EntrySummary[]): void {
           type: "button",
           class: `nav-item ${state.slug === entry.slug ? "active" : ""}`,
           onClick: () => {
+            if (state.slug === entry.slug && !state.isNew) return;
+            if (!confirmDiscardUnsaved()) return;
             void selectEntry(entry.slug);
           },
         },
@@ -546,6 +571,7 @@ async function selectEntry(slug: string): Promise<void> {
 }
 
 function startNewEntry(): void {
+  if (!confirmDiscardUnsaved()) return;
   const col = state.collection;
   const promptText = col?.slug
     ? `New entry slug (optional; leave blank to generate from "${col.slug}"):`
@@ -720,6 +746,7 @@ function renderEditor(): void {
 
   renderLocaleTabs();
   renderReferencePane();
+  state.toggleMarkdownPreview = null;
   els.form.replaceChildren(...col.fields.map((field) => renderField(field, doc, true)));
 }
 
@@ -768,8 +795,30 @@ function renderField(
     case "markdown": {
       type MdMode = "edit" | "split" | "preview";
       let mode: MdMode = "edit";
+      let outlineOpen = false;
+      let cheatsheetOpen = false;
+      let syncRafPending = false;
+
+      const formatStats = (text: string): string => {
+        const chars = countChars(text);
+        if (chars === 0) return "0 chars";
+        const mins = estimateReadingMinutes(text);
+        return `${chars} chars · ~${mins} min read`;
+      };
+
       const preview = el("div", { class: "md-preview", hidden: true });
-      const counter = el("span", {}, `${countChars(toStringValue(value))} chars`);
+      const counter = el("span", {}, formatStats(toStringValue(value)));
+      const outlinePanel = el("nav", {
+        class: "md-outline",
+        "aria-label": "Document outline",
+        hidden: true,
+      });
+      const outlineBtn = el("button", {
+        type: "button",
+        class: "btn-ghost",
+        hidden: true,
+      }, "Outline");
+
       const textarea = el(
         "textarea",
         {
@@ -777,8 +826,9 @@ function renderField(
           onInput: (e) => {
             const target = e.target as HTMLTextAreaElement;
             container[field.name] = target.value;
-            counter.textContent = `${countChars(target.value)} chars`;
+            counter.textContent = formatStats(target.value);
             markDirty();
+            updateOutline(target.value);
             if (mode !== "edit") {
               preview.innerHTML = renderMarkdownPreview(target.value);
             }
@@ -786,6 +836,59 @@ function renderField(
         },
         toStringValue(value),
       );
+
+      const updateOutline = (md: string): void => {
+        const headings = extractMarkdownHeadings(md);
+        outlineBtn.hidden = headings.length === 0;
+        outlineBtn.textContent = `Outline (${headings.length})`;
+        if (headings.length === 0) {
+          outlineOpen = false;
+          outlinePanel.hidden = true;
+          outlinePanel.replaceChildren();
+          return;
+        }
+        outlinePanel.replaceChildren(
+          ...headings.map((h) =>
+            el(
+              "button",
+              {
+                type: "button",
+                class: `md-outline-item level-${Math.min(4, Math.max(1, h.level))}`,
+                onClick: () => {
+                  textarea.focus();
+                  textarea.setSelectionRange(h.offset, h.offset);
+                  const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
+                  const totalLen = Math.max(1, textarea.value.length);
+                  textarea.scrollTop = Math.round((h.offset / totalLen) * maxScroll);
+                  if (mode !== "edit") {
+                    const targetEl = preview.querySelector(`[data-line="${h.line}"]`);
+                    if (targetEl instanceof HTMLElement) {
+                      targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                    }
+                  }
+                },
+              },
+              h.text,
+            )
+          ),
+        );
+      };
+
+      outlineBtn.addEventListener("click", () => {
+        outlineOpen = !outlineOpen;
+        outlinePanel.hidden = !outlineOpen;
+        outlineBtn.classList.toggle("active", outlineOpen);
+      });
+
+      const refreshMarkdownState = (nextValue: string): void => {
+        container[field.name] = nextValue;
+        counter.textContent = formatStats(nextValue);
+        markDirty();
+        updateOutline(nextValue);
+        if (mode !== "edit") {
+          preview.innerHTML = renderMarkdownPreview(nextValue);
+        }
+      };
 
       const applyEdit = (before: string, after: string, placeholder: string): void => {
         const next = wrapSelection(
@@ -799,12 +902,7 @@ function renderField(
         textarea.value = next.value;
         textarea.focus();
         textarea.setSelectionRange(next.cursor, next.cursor);
-        container[field.name] = next.value;
-        counter.textContent = `${countChars(next.value)} chars`;
-        markDirty();
-        if (mode !== "edit") {
-          preview.innerHTML = renderMarkdownPreview(next.value);
-        }
+        refreshMarkdownState(next.value);
       };
 
       const uploadInlineImage = async (file: File): Promise<void> => {
@@ -824,12 +922,7 @@ function renderField(
           );
           textarea.value = next.value;
           textarea.setSelectionRange(next.cursor, next.cursor);
-          container[field.name] = next.value;
-          counter.textContent = `${countChars(next.value)} chars`;
-          markDirty();
-          if (mode !== "edit") {
-            preview.innerHTML = renderMarkdownPreview(next.value);
-          }
+          refreshMarkdownState(next.value);
           showStatus(`Uploaded ${res.url}`, "ok");
         } catch (err) {
           showStatus(`Upload failed: ${errorMessage(err)}`, "err");
@@ -846,6 +939,36 @@ function renderField(
           if (file !== undefined) void uploadInlineImage(file);
         },
       });
+
+      const cheatsheet = el(
+        "div",
+        { class: "md-cheatsheet", hidden: true },
+        el("code", {}, "```ts:app.ts"),
+        " Code block with filename  ·  ",
+        el("code", {}, ":::message"),
+        " Callout  ·  ",
+        el("code", {}, ":::message alert"),
+        " Alert  ·  ",
+        el("code", {}, ":::details Summary"),
+        " Accordion  ·  ",
+        el("code", {}, "| A | B |"),
+        " Table  ·  ",
+        el("code", {}, "Ctrl+P"),
+        " Split preview  ·  ",
+        el("code", {}, "Ctrl+Shift+F"),
+        " Focus mode",
+      );
+
+      const syntaxBtn = el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        title: "Toggle Markdown syntax guide",
+        onClick: () => {
+          cheatsheetOpen = !cheatsheetOpen;
+          cheatsheet.hidden = !cheatsheetOpen;
+          syntaxBtn.classList.toggle("active", cheatsheetOpen);
+        },
+      }, "?");
 
       const formatBar = el(
         "div",
@@ -873,6 +996,11 @@ function renderField(
         el("button", {
           type: "button",
           class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("```ts:example.ts\n", "\n```", "// code"),
+        }, "Code Block"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
           onClick: () => applyEdit("[", "](https://)", "link"),
         }, "Link"),
         el("button", {
@@ -883,10 +1011,51 @@ function renderField(
         el("button", {
           type: "button",
           class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit(":::message\n", "\n:::", "Note"),
+        }, "Message"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit(":::message alert\n", "\n:::", "Important notice"),
+        }, "Alert"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit(":::details Summary\n", "\n:::", "Hidden content"),
+        }, "Details"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () =>
+            applyEdit(
+              "| Column 1 | Column 2 |\n| --- | --- |\n| ",
+              " | Value 2 |",
+              "Value 1",
+            ),
+        }, "Table"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
           onClick: () => inlineImageInput.click(),
         }, "Image"),
+        syntaxBtn,
         inlineImageInput,
       );
+
+      textarea.addEventListener("scroll", () => {
+        if (mode !== "split" || syncRafPending) return;
+        syncRafPending = true;
+        globalThis.requestAnimationFrame(() => {
+          syncRafPending = false;
+          preview.scrollTop = computeSyncedScrollTop(
+            textarea.scrollTop,
+            textarea.scrollHeight,
+            textarea.clientHeight,
+            preview.scrollHeight,
+            preview.clientHeight,
+          );
+        });
+      });
 
       textarea.addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -922,9 +1091,23 @@ function renderField(
         textarea.hidden = mode === "preview";
         preview.hidden = mode === "edit";
         formatBar.hidden = mode === "preview";
+        if (mode === "preview") {
+          cheatsheet.hidden = true;
+        } else if (cheatsheetOpen) {
+          cheatsheet.hidden = false;
+        }
         wrap.className = mode === "split" ? "md-editor-wrap md-split" : "md-editor-wrap";
         if (mode !== "edit") {
           preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+          if (mode === "split") {
+            preview.scrollTop = computeSyncedScrollTop(
+              textarea.scrollTop,
+              textarea.scrollHeight,
+              textarea.clientHeight,
+              preview.scrollHeight,
+              preview.clientHeight,
+            );
+          }
         }
         editBtn.disabled = mode === "edit";
         splitBtn.disabled = mode === "split";
@@ -933,6 +1116,12 @@ function renderField(
       editBtn.addEventListener("click", () => setMode("edit"));
       splitBtn.addEventListener("click", () => setMode("split"));
       prevBtn.addEventListener("click", () => setMode("preview"));
+      if (state.toggleMarkdownPreview === null) {
+        state.toggleMarkdownPreview = () => {
+          setMode(mode === "split" ? "edit" : "split");
+        };
+      }
+      updateOutline(toStringValue(value));
       setMode("edit");
 
       return el(
@@ -942,10 +1131,12 @@ function renderField(
           "div",
           { class: "sidebar-row" },
           label,
-          el("div", { class: "md-toolbar" }, editBtn, splitBtn, prevBtn),
+          el("div", { class: "md-toolbar" }, outlineBtn, editBtn, splitBtn, prevBtn),
         ),
         hint,
+        outlinePanel,
         formatBar,
+        cheatsheet,
         wrap,
         el("div", { class: "card-footer" }, counter),
       );
@@ -1478,6 +1669,9 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
+els.focusModeBtn.addEventListener("click", () => {
+  setFocusMode(!state.focusMode);
+});
 els.form.addEventListener("input", () => markDirty());
 els.form.addEventListener("change", () => markDirty());
 globalThis.addEventListener("beforeunload", (e) => {
@@ -1486,13 +1680,24 @@ globalThis.addEventListener("beforeunload", (e) => {
   }
 });
 globalThis.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === "s") {
     e.preventDefault();
     if (state.draftsEnabled && !state.isNew) {
       void saveDraft();
     } else {
       void publishCurrent();
     }
+    return;
+  }
+  if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    setFocusMode(!state.focusMode);
+    return;
+  }
+  if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && state.toggleMarkdownPreview !== null) {
+    e.preventDefault();
+    state.toggleMarkdownPreview();
   }
 });
 
