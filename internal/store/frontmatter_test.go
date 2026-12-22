@@ -64,7 +64,7 @@ func TestFormatDocument_FieldOrderAndRoundTrip(t *testing.T) {
 		},
 	}
 
-	out, err := FormatDocument(fields, []string{"title", "news"}, "Representative bio.")
+	out, err := FormatDocument(fields, []schema.Field{{Name: "title"}, {Name: "news"}}, "Representative bio.")
 	require.NoError(t, err)
 	assert.Contains(t, string(out), "title: FOALK\nnews:\n")
 	assert.NotContains(t, string(out), "ignored-in-fm")
@@ -76,7 +76,7 @@ func TestFormatDocument_FieldOrderAndRoundTrip(t *testing.T) {
 	assert.Equal(t, "Representative bio.", body)
 }
 
-func TestFormatDocumentForSchema_NestedKeyOrder(t *testing.T) {
+func TestFormatDocument_NestedKeyOrder(t *testing.T) {
 	schemaFields := []schema.Field{
 		{
 			Name:   "businesses",
@@ -121,7 +121,7 @@ func TestFormatDocumentForSchema_NestedKeyOrder(t *testing.T) {
 		},
 	}
 
-	out, err := FormatDocumentForSchema(fields, schemaFields, "")
+	out, err := FormatDocument(fields, schemaFields, "")
 	require.NoError(t, err)
 
 	want := "---\n" +

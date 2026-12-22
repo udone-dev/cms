@@ -1,5 +1,5 @@
 import { test } from "udone:test";
-import { assertEquals, assertRejects } from "./test_assert.ts";
+import { assertContains, assertEquals, assertNotContains, assertRejects } from "./test_assert.ts";
 import {
   ApiClient,
   ApiError,
@@ -101,11 +101,13 @@ test("renderSummaryTemplate formats fields and falls back when empty", () => {
   }
 });
 
-test("normalizeDateInput formats date-only picker values", () => {
+test("normalizeDateInput formats date and datetime-local values", () => {
   const cases = [
     { value: "2026.11.12", dateOnly: true, expected: "2026-11-12" },
     { value: "2026/12/05", dateOnly: true, expected: "2026-12-05" },
     { value: "2026-12-23T10:30:00Z", dateOnly: true, expected: "2026-12-23" },
+    { value: "2026-12-23T10:30:00Z", dateOnly: false, expected: "2026-12-23T10:30" },
+    { value: "2026-12-23", dateOnly: false, expected: "2026-12-23T00:00" },
     { value: "2026-12-23T10:30", dateOnly: false, expected: "2026-12-23T10:30" },
     { value: null, dateOnly: true, expected: "" },
   ] as const;
@@ -157,15 +159,10 @@ test("renderMarkdownPreview renders CommonMark headings, lists, and fenced code 
 
   const html = renderMarkdownPreview(md);
 
-  if (!html.includes("<h1>Title</h1>")) {
-    throw new Error(`missing heading in ${html}`);
-  }
-  if (!html.includes("<ul>") || !html.includes("<li>First</li>")) {
-    throw new Error(`missing list in ${html}`);
-  }
-  if (!html.includes('<code class="language-ts">const x = 1;')) {
-    throw new Error(`missing code block in ${html}`);
-  }
+  assertContains(html, "<h1>Title</h1>");
+  assertContains(html, "<ul>");
+  assertContains(html, "<li>First</li>");
+  assertContains(html, '<code class="language-ts">const x = 1;');
 });
 
 test("renderMarkdownPreview renders GFM tables, strikethrough, and task lists", () => {
@@ -182,15 +179,11 @@ test("renderMarkdownPreview renders GFM tables, strikethrough, and task lists", 
 
   const html = renderMarkdownPreview(md);
 
-  if (!html.includes("<del>old</del>")) {
-    throw new Error(`missing strikethrough in ${html}`);
-  }
-  if (!html.includes('type="checkbox"') || !html.includes("checked")) {
-    throw new Error(`missing task list in ${html}`);
-  }
-  if (!html.includes("<table>") || !html.includes("<td>Alice</td>")) {
-    throw new Error(`missing table in ${html}`);
-  }
+  assertContains(html, "<del>old</del>");
+  assertContains(html, 'type="checkbox"');
+  assertContains(html, "checked");
+  assertContains(html, "<table>");
+  assertContains(html, "<td>Alice</td>");
 });
 
 test("renderMarkdownPreview strips unsafe HTML and javascript links", () => {
@@ -198,16 +191,10 @@ test("renderMarkdownPreview strips unsafe HTML and javascript links", () => {
 
   const html = renderMarkdownPreview(md);
 
-  if (!html.includes("Hello")) {
-    throw new Error(`missing safe text in ${html}`);
-  }
-  if (
-    html.includes("<script") ||
-    html.includes("onerror") ||
-    html.toLowerCase().includes("javascript:")
-  ) {
-    throw new Error(`unsafe HTML remained in ${html}`);
-  }
+  assertContains(html, "Hello");
+  assertNotContains(html, "<script");
+  assertNotContains(html, "onerror");
+  assertNotContains(html.toLowerCase(), "javascript:");
 });
 
 test("extractMarkdownHeadings collects headings and ignores fenced code blocks", () => {
@@ -445,7 +432,7 @@ test("swapCompareLocales swaps active and compare locales when comparing", () =>
   );
 });
 
-test("buildEntryFilePath resolves non-i18n, multiple_folders, and multiple_files paths", () => {
+test("buildEntryFilePath matches LocalGitStore layout", () => {
   const i18nCol: Collection = {
     name: "company",
     folder: "src/content/company",
@@ -463,31 +450,13 @@ test("buildEntryFilePath resolves non-i18n, multiple_folders, and multiple_files
     fields: [],
   };
   const cases = [
-    {
-      col: plainCol,
-      slug: "hello",
-      locale: "default",
-      i18n: undefined,
-      expected: "content/posts/hello.md",
-    },
-    {
-      col: i18nCol,
-      slug: "index",
-      locale: "ja",
-      i18n: { structure: "multiple_folders" },
-      expected: "src/content/company/ja/index.md",
-    },
-    {
-      col: i18nCol,
-      slug: "index",
-      locale: "en",
-      i18n: { structure: "multiple_files" },
-      expected: "src/content/company/index.en.md",
-    },
+    { col: plainCol, slug: "hello", locale: "default", expected: "content/posts/hello.md" },
+    { col: i18nCol, slug: "index", locale: "ja", expected: "src/content/company/ja/index.md" },
+    { col: i18nCol, slug: "index", locale: "en", expected: "src/content/company/en/index.md" },
   ] as const;
 
   for (const c of cases) {
-    assertEquals(buildEntryFilePath(c.col, c.slug, c.locale, c.i18n), c.expected);
+    assertEquals(buildEntryFilePath(c.col, c.slug, c.locale), c.expected);
   }
 });
 

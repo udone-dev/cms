@@ -179,6 +179,7 @@ func TestValidateEntry(t *testing.T) {
 			err := ValidateEntry(col, tt.data)
 			if tt.wantErr != "" {
 				require.Error(t, err)
+				assert.ErrorIs(t, err, ErrValidation)
 				assert.Contains(t, err.Error(), tt.wantErr)
 				return
 			}

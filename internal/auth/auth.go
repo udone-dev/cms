@@ -26,7 +26,6 @@ var (
 	ErrUnauthorized = errors.New("auth: unauthorized")
 	ErrInvalidToken = errors.New("auth: invalid or expired token")
 	ErrRateLimited  = errors.New("auth: too many requests")
-	ErrForbidden    = errors.New("auth: forbidden")
 )
 
 const (
@@ -319,33 +318,30 @@ func (s *Service) PasskeyCount(ctx context.Context, userID string) (int, error) 
 	return count, nil
 }
 
-func (s *Service) createSession(ctx context.Context, userID string) (string, error) {
-	raw, err := randomToken(32)
-	if err != nil {
-		return "", err
-	}
-	now := s.now().Unix()
-	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
-		hashToken(raw), userID, s.now().Add(sessionTTL).Unix(), now,
-	); err != nil {
-		return "", fmt.Errorf("auth: insert session: %w", err)
-	}
-	return raw, nil
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (s *Service) createSessionTx(ctx context.Context, tx *sql.Tx, userID string, nowUnix int64) (string, error) {
+func (s *Service) insertSession(ctx context.Context, exec sqlExecer, userID string, nowUnix int64) (string, error) {
 	raw, err := randomToken(32)
 	if err != nil {
 		return "", err
 	}
-	if _, err := tx.ExecContext(ctx,
+	if _, err := exec.ExecContext(ctx,
 		`INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
 		hashToken(raw), userID, s.now().Add(sessionTTL).Unix(), nowUnix,
 	); err != nil {
 		return "", fmt.Errorf("auth: insert session: %w", err)
 	}
 	return raw, nil
+}
+
+func (s *Service) createSession(ctx context.Context, userID string) (string, error) {
+	return s.insertSession(ctx, s.db, userID, s.now().Unix())
+}
+
+func (s *Service) createSessionTx(ctx context.Context, tx *sql.Tx, userID string, nowUnix int64) (string, error) {
+	return s.insertSession(ctx, tx, userID, nowUnix)
 }
 
 func (s *Service) userByEmail(ctx context.Context, email string) (*User, error) {

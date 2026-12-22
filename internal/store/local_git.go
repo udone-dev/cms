@@ -264,7 +264,8 @@ func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug strin
 	}, nil
 }
 
-// SaveEntry writes locale documents, commits to local Git if enabled, and runs the build hook.
+// SaveEntry validates and writes locale documents, runs the build hook before
+// committing (rolling back files on build failure), and optionally commits and pushes to Git.
 func (s *LocalGitStore) SaveEntry(
 	ctx context.Context,
 	collectionName, slug string,
@@ -331,7 +332,7 @@ func (s *LocalGitStore) SaveEntry(
 			return nil, err
 		}
 		body, _ := data["body"].(string)
-		formatted, err := FormatDocumentForSchema(data, col.Fields, body)
+		formatted, err := FormatDocument(data, col.Fields, body)
 		if err != nil {
 			return nil, fmt.Errorf("format %s/%s (%s): %w", collectionName, slug, loc, err)
 		}
@@ -375,25 +376,9 @@ func (s *LocalGitStore) SaveEntry(
 		}, nil
 	}
 
-	commitSHA := ""
-	pushed := false
-	pushErrMsg := ""
-	if s.autoCommit && s.hasGitDir() {
-		sha, err := s.gitCommit(ctx, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
-		if err != nil {
-			return nil, err
-		}
-		commitSHA = sha
-		if s.autoPush && commitSHA != "" {
-			if out, err := s.execGit(ctx, "push"); err != nil {
-				pushErrMsg = strings.TrimSpace(out)
-				if pushErrMsg == "" {
-					pushErrMsg = err.Error()
-				}
-			} else {
-				pushed = true
-			}
-		}
+	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
+	if err != nil {
+		return nil, err
 	}
 
 	s.logger.Info("entry saved",
@@ -419,8 +404,9 @@ func (s *LocalGitStore) SaveEntry(
 	}, nil
 }
 
-// DeleteEntry removes all existing locale files for a collection entry, commits
-// the deletion when AutoCommit is enabled, and runs the configured build hook.
+// DeleteEntry removes all existing locale files for a collection entry, runs the
+// build hook before committing (rolling back files on build failure), and optionally
+// commits and pushes the deletion to Git.
 func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug string) (*SaveResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -478,25 +464,9 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 		}, nil
 	}
 
-	commitSHA := ""
-	pushed := false
-	pushErrMsg := ""
-	if s.autoCommit && s.hasGitDir() {
-		sha, err := s.gitCommit(ctx, removed, fmt.Sprintf("cms(%s): delete %s", collectionName, slug))
-		if err != nil {
-			return nil, err
-		}
-		commitSHA = sha
-		if s.autoPush && commitSHA != "" {
-			if out, err := s.execGit(ctx, "push"); err != nil {
-				pushErrMsg = strings.TrimSpace(out)
-				if pushErrMsg == "" {
-					pushErrMsg = err.Error()
-				}
-			} else {
-				pushed = true
-			}
-		}
+	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, removed, fmt.Sprintf("cms(%s): delete %s", collectionName, slug))
+	if err != nil {
+		return nil, err
 	}
 
 	s.logger.Info("entry deleted",
@@ -628,6 +598,42 @@ func (s *LocalGitStore) restoreSnapshots(snaps []fileSnapshot) error {
 	return joined
 }
 
+func (s *LocalGitStore) commitAndPush(ctx context.Context, relPaths []string, message string) (commitSHA string, pushed bool, pushErrMsg string, err error) {
+	if !s.autoCommit || !s.hasGitDir() {
+		return "", false, "", nil
+	}
+	sha, err := s.gitCommit(ctx, relPaths, message)
+	if err != nil {
+		return "", false, "", err
+	}
+	if s.autoPush && sha != "" {
+		if out, pErr := s.gitPushCurrentBranch(ctx); pErr != nil {
+			msg := strings.TrimSpace(out)
+			if msg == "" {
+				msg = pErr.Error()
+			}
+			return sha, false, msg, nil
+		}
+		return sha, true, "", nil
+	}
+	return sha, false, "", nil
+}
+
+func (s *LocalGitStore) gitPushCurrentBranch(ctx context.Context) (string, error) {
+	if _, err := s.execGit(ctx, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"); err == nil {
+		return s.execGit(ctx, "push")
+	}
+	branchOut, err := s.execGit(ctx, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return branchOut, err
+	}
+	branch := strings.TrimSpace(branchOut)
+	if branch == "" || branch == "HEAD" {
+		return "", fmt.Errorf("cannot push detached HEAD")
+	}
+	return s.execGit(ctx, "push", "-u", "origin", branch)
+}
+
 func (s *LocalGitStore) gitCommit(ctx context.Context, relPaths []string, message string) (string, error) {
 	addArgs := append([]string{"add", "--"}, relPaths...)
 	if out, err := s.execGit(ctx, addArgs...); err != nil {
@@ -669,7 +675,7 @@ func (s *LocalGitStore) PreviewDraft(
 	ctx context.Context,
 	collectionName, slug string,
 	locales map[string]map[string]any,
-) (res BuildResult, retErr error) {
+) (BuildResult, error) {
 	if err := ctx.Err(); err != nil {
 		return BuildResult{}, err
 	}
@@ -713,7 +719,7 @@ func (s *LocalGitStore) PreviewDraft(
 			return BuildResult{}, err
 		}
 		body, _ := data["body"].(string)
-		formatted, err := FormatDocumentForSchema(data, col.Fields, body)
+		formatted, err := FormatDocument(data, col.Fields, body)
 		if err != nil {
 			return BuildResult{}, fmt.Errorf("format draft %s/%s (%s): %w", collectionName, slug, loc, err)
 		}

@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import type { Collection, EntrySummary, Field, LocaleStatus, Schema, SchemaI18n } from "./types.ts";
+import type { Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
 
 export interface TransportResponse {
   readonly ok: boolean;
@@ -30,7 +30,7 @@ export class FetchTransport implements Transport {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -181,8 +181,21 @@ export function getCollectionLocales(col: Collection, schema: Schema): readonly 
 
 export function normalizeDateInput(value: unknown, dateOnly: boolean): string {
   if (typeof value !== "string") return "";
-  if (!dateOnly) return value;
-  return value.trim().replaceAll(".", "-").replaceAll("/", "-").slice(0, 10);
+  const trimmed = value.trim();
+  if (dateOnly) {
+    return trimmed.replaceAll(".", "-").replaceAll("/", "-").slice(0, 10);
+  }
+  const dtMatch = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})[T\s](\d{1,2}):(\d{2})/.exec(trimmed);
+  if (dtMatch !== null) {
+    const [, y = "", mo = "", d = "", h = "", mi = ""] = dtMatch;
+    return `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}T${h.padStart(2, "0")}:${mi}`;
+  }
+  const dMatch = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/.exec(trimmed);
+  if (dMatch !== null) {
+    const [, y = "", mo = "", d = ""] = dMatch;
+    return `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}T00:00`;
+  }
+  return trimmed;
 }
 
 export function filterEntries(
@@ -305,15 +318,11 @@ export function buildEntryFilePath(
   col: Collection,
   slug: string,
   activeLocale: string,
-  i18n?: SchemaI18n,
 ): string {
   const cleanSlug = slug.trim();
   if (cleanSlug === "") return "";
   const folder = col.folder.replace(/^\/+|\/+$/g, "");
   if (!col.i18n) return `${folder}/${cleanSlug}.md`;
-  if (i18n?.structure === "multiple_files") {
-    return `${folder}/${cleanSlug}.${activeLocale}.md`;
-  }
   return `${folder}/${activeLocale}/${cleanSlug}.md`;
 }
 

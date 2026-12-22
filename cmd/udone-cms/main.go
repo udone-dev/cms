@@ -163,7 +163,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 
 	originURL := strings.TrimSpace(*origin)
 	if originURL == "" {
-		originURL = "http://" + *addr
+		originURL = defaultOriginURL(*addr)
 	}
 	secureCookie := false
 	if parsed, pErr := url.Parse(originURL); pErr == nil && parsed.Scheme == "https" {
@@ -250,17 +250,35 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 
 	var servers []*http.Server
 	errCh := make(chan error, 3)
+	started := false
+	shutdownAll := func() error {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var joined error
+		for _, s := range servers {
+			joined = errors.Join(joined, s.Shutdown(shutdownCtx))
+		}
+		return joined
+	}
+	defer func() {
+		if !started && len(servers) > 0 {
+			retErr = errors.Join(retErr, shutdownAll())
+		}
+	}()
+
 	startPreviewServer := func(dir string, protect bool) (string, error) {
 		ln, lErr := net.Listen("tcp", "127.0.0.1:0")
 		if lErr != nil {
 			return "", fmt.Errorf("listen preview server: %w", lErr)
 		}
-		var guard *auth.Service
-		if protect {
-			guard = authSvc
+		var pHandler http.Handler
+		if protect && authSvc != nil {
+			pHandler = server.NewPreviewHandler(dir, authSvc)
+		} else {
+			pHandler = server.NewPreviewHandler(dir, nil)
 		}
 		pSrv := &http.Server{
-			Handler:           server.NewPreviewHandler(dir, guard),
+			Handler:           pHandler,
 			ReadHeaderTimeout: 5 * time.Second,
 		}
 		servers = append(servers, pSrv)
@@ -276,29 +294,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		return fmt.Sprintf("%s://%s:%s/", originScheme, originHost, port), nil
 	}
 
+	useLoopbackPreviews := originScheme == "http" && isLoopbackHost(originHost)
 	previewURL := ""
-	if distDir != "" {
+	if distDir != "" && useLoopbackPreviews {
 		previewURL, err = startPreviewServer(distDir, false)
 		if err != nil {
 			return err
 		}
 	}
 	draftPreviewURL := ""
-	if draftPreviewDir != "" {
+	if draftPreviewDir != "" && useLoopbackPreviews {
 		draftPreviewURL, err = startPreviewServer(draftPreviewDir, authOn)
 		if err != nil {
 			return err
 		}
-	}
-
-	shutdownAll := func() error {
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		var joined error
-		for _, s := range servers {
-			joined = errors.Join(joined, s.Shutdown(shutdownCtx))
-		}
-		return joined
 	}
 
 	serverCfg := server.Config{
@@ -330,6 +339,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	servers = append(servers, srv)
+	started = true
 
 	go func() {
 		if serveErr := srv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
@@ -358,4 +368,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	case <-ctx.Done():
 		return shutdownAll()
 	}
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func defaultOriginURL(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }

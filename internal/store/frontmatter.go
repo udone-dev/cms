@@ -74,22 +74,11 @@ func normalizeValue(v any) any {
 	}
 }
 
-// FormatDocument serializes front matter fields and markdown body into a UTF-8 LF document.
-// Keys in fieldOrder are emitted first in order; any remaining keys are appended sorted.
-// The "body" key is excluded from front matter.
-func FormatDocument(fields map[string]any, fieldOrder []string, body string) ([]byte, error) {
-	schemaFields := make([]schema.Field, len(fieldOrder))
-	for i, name := range fieldOrder {
-		schemaFields[i] = schema.Field{Name: name}
-	}
-	return FormatDocumentForSchema(fields, schemaFields, body)
-}
-
-// FormatDocumentForSchema serializes front matter fields and markdown body into a UTF-8 LF
+// FormatDocument serializes front matter fields and markdown body into a UTF-8 LF
 // document, recursively preserving schemaFields key order inside nested objects and lists.
 // Any remaining keys not listed in schemaFields are appended sorted.
 // The top-level "body" key is excluded from front matter.
-func FormatDocumentForSchema(fields map[string]any, schemaFields []schema.Field, body string) ([]byte, error) {
+func FormatDocument(fields map[string]any, schemaFields []schema.Field, body string) ([]byte, error) {
 	mapping, err := encodeMappingNode(fields, schemaFields, true)
 	if err != nil {
 		return nil, err

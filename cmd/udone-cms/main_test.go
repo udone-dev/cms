@@ -47,15 +47,14 @@ func TestRun_NoAuthDisablesAuth(t *testing.T) {
 
 	client := &http.Client{Timeout: 2 * time.Second}
 	var healthResp *http.Response
-	for range 40 {
+	require.Eventually(t, func() bool {
 		resp, getErr := client.Get("http://" + addr + "/api/health")
-		if getErr == nil {
-			healthResp = resp
-			break
+		if getErr != nil {
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	require.NotNil(t, healthResp, "server did not start on %s", addr)
+		healthResp = resp
+		return true
+	}, 2*time.Second, 25*time.Millisecond, "server did not start on %s", addr)
 	defer func() { assert.NoError(t, healthResp.Body.Close()) }()
 
 	var health map[string]any
@@ -87,8 +86,11 @@ func TestRun_Types(t *testing.T) {
 `
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "admin", "config.yml"), []byte(cfg), 0o644))
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
 	var stdout, stderr bytes.Buffer
-	err := run(context.Background(), []string{
+	err := run(ctx, []string{
 		"types",
 		"-root", dir,
 		"-config", "admin/config.yml",
@@ -98,4 +100,22 @@ func TestRun_Types(t *testing.T) {
 	assert.Contains(t, stdout.String(), "readonly title: string;")
 	assert.Contains(t, stdout.String(), "readonly summary?: string;")
 	assert.Contains(t, stdout.String(), "export interface Collections {")
+}
+
+func TestDefaultOriginURL(t *testing.T) {
+	tests := map[string]struct {
+		addr string
+		want string
+	}{
+		"explicit loopback": {addr: "127.0.0.1:4199", want: "http://127.0.0.1:4199"},
+		"empty wildcard":    {addr: ":4199", want: "http://127.0.0.1:4199"},
+		"ipv4 wildcard":     {addr: "0.0.0.0:4199", want: "http://127.0.0.1:4199"},
+		"ipv6 wildcard":     {addr: "[::]:4199", want: "http://127.0.0.1:4199"},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, defaultOriginURL(tt.addr))
+		})
+	}
 }

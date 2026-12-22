@@ -14,6 +14,7 @@ import {
   getCollectionLocales,
   getLocaleStatus,
   insertAtCursor,
+  isRecord,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
@@ -175,7 +176,7 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function showBanner(target: HTMLElement, message: string, kind: StatusKind = "ok"): void {
+function showBannerNodes(target: HTMLElement, content: Node | string, kind: StatusKind = "ok"): void {
   target.hidden = false;
   target.className = `status-banner ${kind}`;
   const closeBtn = el("button", {
@@ -186,7 +187,11 @@ function showBanner(target: HTMLElement, message: string, kind: StatusKind = "ok
       target.hidden = true;
     },
   }, "×");
-  target.replaceChildren(el("span", { class: "status-content" }, message), closeBtn);
+  target.replaceChildren(el("span", { class: "status-content" }, content), closeBtn);
+}
+
+function showBanner(target: HTMLElement, message: string, kind: StatusKind = "ok"): void {
+  showBannerNodes(target, message, kind);
 }
 
 function showStatus(message: string, kind: StatusKind = "ok"): void {
@@ -222,10 +227,6 @@ function setSidebarCollapsed(collapsed: boolean): void {
 function autoResize(ta: HTMLTextAreaElement): void {
   ta.style.height = "auto";
   ta.style.height = `${Math.max(112, ta.scrollHeight)}px`;
-}
-
-function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function toStringValue(value: unknown): string {
@@ -328,7 +329,7 @@ async function loginWithPasskey(): Promise<void> {
 
     const allowRaw = Array.isArray(pub.allowCredentials) ? pub.allowCredentials : undefined;
     const allowCredentials: PublicKeyCredentialDescriptor[] | undefined = allowRaw?.map((item) => {
-      const rec = isObjectRecord(item) ? item : {};
+      const rec = isRecord(item) ? item : {};
       return {
         type: "public-key",
         id: base64urlToBytes(toStringValue(rec.id)),
@@ -387,15 +388,15 @@ async function registerPasskey(): Promise<void> {
     });
     const pub = begin.options.publicKey;
     const challenge = typeof pub.challenge === "string" ? base64urlToBytes(pub.challenge) : null;
-    const userObj = isObjectRecord(pub.user) ? pub.user : null;
-    const rpObj = isObjectRecord(pub.rp) ? pub.rp : null;
+    const userObj = isRecord(pub.user) ? pub.user : null;
+    const rpObj = isRecord(pub.rp) ? pub.rp : null;
     if (challenge === null || userObj === null || rpObj === null) {
       throw new Error("invalid passkey registration options");
     }
 
     const credParams = Array.isArray(pub.pubKeyCredParams)
       ? pub.pubKeyCredParams.map((item) => {
-        const rec = isObjectRecord(item) ? item : {};
+        const rec = isRecord(item) ? item : {};
         return {
           type: "public-key" as const,
           alg: typeof rec.alg === "number" ? rec.alg : -7,
@@ -700,7 +701,7 @@ function renderReferenceFieldCard(
         "div",
         { class: "ref-list" },
         ...val.map((item, idx) => {
-          if (!isObjectRecord(item)) {
+          if (!isRecord(item)) {
             return el("div", { class: "ref-list-item" }, el("p", { class: "ref-value" }, String(item)));
           }
           const title = renderSummaryTemplate(
@@ -734,7 +735,7 @@ function renderReferenceFieldCard(
         }),
       );
     }
-  } else if (field.widget === "object" && isObjectRecord(val)) {
+  } else if (field.widget === "object" && isRecord(val)) {
     const childFields = field.fields ?? [];
     const pairs = childFields.length > 0
       ? childFields.map((cf) => ({ label: cf.label || cf.name, value: toStringValue(val[cf.name]) }))
@@ -795,26 +796,28 @@ function updateBadgesAndActions(): void {
 
 function copyText(text: string, btn: HTMLButtonElement): void {
   if (!navigator.clipboard) return;
-  void navigator.clipboard.writeText(text).then(() => {
+  navigator.clipboard.writeText(text).then(() => {
     const original = btn.textContent;
     btn.textContent = "Copied";
     globalThis.setTimeout(() => {
       btn.textContent = original;
     }, 1200);
+  }).catch((err: unknown) => {
+    showStatus(`Copy failed: ${errorMessage(err)}`, "err");
   });
 }
 
 function renderEntryMeta(col: Collection, slug: string): void {
   const defaultLocale = state.schema?.i18n?.defaultLocale ?? state.locales[0];
   const baseUrl = state.schema?.siteUrl || (state.previewEnabled ? state.previewUrl : "");
-  const filePath = buildEntryFilePath(col, slug, state.activeLocale, state.schema?.i18n);
+  const filePath = buildEntryFilePath(col, slug, state.activeLocale);
   const publicUrl = buildEntryPublicUrl(baseUrl, col, slug, state.activeLocale, defaultLocale);
 
   if (state.isNew) {
     const fileCode = el("code", { class: "meta-code" }, filePath);
     const urlCode = el("code", { class: "meta-code" }, publicUrl ? `${publicUrl} (after publish)` : "");
     const updatePreviewMeta = (nextSlug: string): void => {
-      const nextFile = buildEntryFilePath(col, nextSlug, state.activeLocale, state.schema?.i18n);
+      const nextFile = buildEntryFilePath(col, nextSlug, state.activeLocale);
       const nextUrl = buildEntryPublicUrl(baseUrl, col, nextSlug, state.activeLocale, defaultLocale);
       fileCode.textContent = nextFile;
       urlCode.textContent = nextUrl ? `${nextUrl} (after publish)` : "";
@@ -1557,29 +1560,134 @@ function renderField(
 
     case "object": {
       const rawObj = container[field.name];
-      const obj = isObjectRecord(rawObj) ? rawObj : {};
-      container[field.name] = obj;
-      return el(
+      const obj = isRecord(rawObj) ? rawObj : {};
+      const group = el(
         "div",
-        { class: wrapperClass },
-        label,
-        hint,
-        el(
-          "div",
-          { class: "object-group" },
-          ...(field.fields ?? []).map((child) => renderField(child, obj, false)),
-        ),
+        { class: "object-group" },
+        ...(field.fields ?? []).map((child) => renderField(child, obj, false)),
       );
+      const attach = (): void => {
+        if (container[field.name] === undefined) {
+          container[field.name] = obj;
+        }
+      };
+      group.addEventListener("input", attach);
+      group.addEventListener("change", attach);
+      return el("div", { class: wrapperClass }, label, hint, group);
     }
 
     case "list": {
       const rawList = container[field.name];
-      const items: Record<string, unknown>[] = Array.isArray(rawList)
-        ? rawList.map((item) => (isObjectRecord(item) ? item : {}))
-        : [];
-      container[field.name] = items;
+      const isScalarList = (field.fields ?? []).length === 0;
       const listContainer = el("div", { class: "list-items" });
       const countBadge = el("span", { class: "list-count" });
+
+      if (isScalarList) {
+        const items: string[] = Array.isArray(rawList)
+          ? rawList.map((item) => toStringValue(item))
+          : [];
+        const commitItems = (): void => {
+          container[field.name] = items;
+          markDirty();
+        };
+        const rerenderScalar = (focusIdx = -1): void => {
+          countBadge.textContent = `${items.length} ${items.length === 1 ? "item" : "items"}`;
+          if (items.length === 0) {
+            listContainer.replaceChildren(
+              el("div", { class: "list-empty" }, "No items yet. Click “+ Add item” to create one."),
+            );
+            return;
+          }
+          listContainer.replaceChildren(
+            ...items.map((val, idx) => {
+              const input = el("input", {
+                type: "text",
+                value: val,
+                onInput: () => {
+                  items[idx] = input.value;
+                  commitItems();
+                },
+              });
+              if (idx === focusIdx) queueMicrotask(() => input.focus());
+              return el(
+                "div",
+                { class: "list-item scalar-list-row" },
+                input,
+                el(
+                  "div",
+                  { class: "list-item-actions" },
+                  el("button", {
+                    type: "button",
+                    class: "btn-ghost",
+                    onClick: () => {
+                      const prev = items[idx - 1];
+                      if (idx === 0 || prev === undefined) return;
+                      items[idx - 1] = items[idx] ?? "";
+                      items[idx] = prev;
+                      commitItems();
+                      rerenderScalar();
+                    },
+                  }, "↑"),
+                  el("button", {
+                    type: "button",
+                    class: "btn-ghost",
+                    onClick: () => {
+                      const next = items[idx + 1];
+                      if (next === undefined) return;
+                      items[idx + 1] = items[idx] ?? "";
+                      items[idx] = next;
+                      commitItems();
+                      rerenderScalar();
+                    },
+                  }, "↓"),
+                  el("button", {
+                    type: "button",
+                    class: "btn-ghost btn-danger",
+                    onClick: () => {
+                      items.splice(idx, 1);
+                      commitItems();
+                      rerenderScalar();
+                    },
+                  }, "Delete"),
+                ),
+              );
+            }),
+          );
+        };
+        rerenderScalar();
+        return el(
+          "div",
+          { class: wrapperClass },
+          el(
+            "div",
+            { class: "sidebar-row" },
+            el("div", { class: "list-head-left" }, label, countBadge),
+            el(
+              "button",
+              {
+                type: "button",
+                class: "btn-ghost",
+                onClick: () => {
+                  items.push("");
+                  commitItems();
+                  rerenderScalar(items.length - 1);
+                },
+              },
+              "+ Add item",
+            ),
+          ),
+          hint,
+          listContainer,
+        );
+      }
+
+      const items: Record<string, unknown>[] = Array.isArray(rawList)
+        ? rawList.map((item) => (isRecord(item) ? item : {}))
+        : [];
+      const commitItems = (): void => {
+        container[field.name] = items;
+        markDirty();
+      };
 
       const itemTitle = (obj: Readonly<Record<string, unknown>>, idx: number): string => {
         const fallback = toStringValue(obj.title) || toStringValue(obj.name) ||
@@ -1605,7 +1713,7 @@ function renderField(
             body.append(...(field.fields ?? []).map((cf) => renderField(cf, obj, false)));
             body.addEventListener("input", () => {
               titleSpan.textContent = itemTitle(obj, idx);
-              markDirty();
+              commitItems();
             });
 
             const head = el(
@@ -1632,7 +1740,7 @@ function renderField(
                       if (idx === 0 || prev === undefined) return;
                       items[idx - 1] = obj;
                       items[idx] = prev;
-                      markDirty();
+                      commitItems();
                       rerenderList(idx - 1);
                     },
                   },
@@ -1648,7 +1756,7 @@ function renderField(
                       if (next === undefined) return;
                       items[idx + 1] = obj;
                       items[idx] = next;
-                      markDirty();
+                      commitItems();
                       rerenderList(idx + 1);
                     },
                   },
@@ -1661,7 +1769,7 @@ function renderField(
                     class: "btn-ghost btn-danger",
                     onClick: () => {
                       items.splice(idx, 1);
-                      markDirty();
+                      commitItems();
                       rerenderList();
                     },
                   },
@@ -1689,7 +1797,7 @@ function renderField(
               class: "btn-ghost",
               onClick: () => {
                 items.push({});
-                markDirty();
+                commitItems();
                 rerenderList(items.length - 1);
               },
             },
@@ -1887,14 +1995,9 @@ async function publishCurrent(): Promise<void> {
     if (res.pushed) parts.push("Pushed");
     if (res.pushError) parts.push(`Push failed: ${res.pushError}`);
     if (res.build?.ran) {
-      parts.push(
-        res.build.ok
-          ? `Build OK (${res.build.durationMs}ms)`
-          : `Build FAILED (${res.build.durationMs}ms)\n${res.build.output ?? ""}`,
-      );
+      parts.push(`Build OK (${res.build.durationMs}ms)`);
     }
-    const kind: StatusKind = res.build?.ran && !res.build.ok ? "err" : "ok";
-    showStatus(parts.join(" · "), kind);
+    showStatus(parts.join(" · "), "ok");
 
     const entries = await api.requestJSON<readonly EntrySummary[]>(
       `/api/collections/${colName}/entries`,
@@ -1913,10 +2016,19 @@ async function deleteCurrentEntry(): Promise<void> {
   clearStatus();
   try {
     const colName = state.collection.name;
-    await api.requestJSON<SaveResult>(
+    const res = await api.requestJSON<SaveResult>(
       `/api/collections/${encodeURIComponent(colName)}/entries/${encodeURIComponent(state.slug)}`,
       { method: "DELETE" },
     );
+    if (res.build?.ran && !res.build.ok) {
+      showStatus(
+        `Delete aborted — build failed (${res.build.durationMs}ms), files were restored.\n${
+          res.build.output ?? ""
+        }`,
+        "err",
+      );
+      return;
+    }
     await selectCollection(colName);
     showStatus("Entry deleted.", "ok");
   } catch (err) {

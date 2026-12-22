@@ -14,7 +14,7 @@ import (
 	"github.com/udone-dev/cms/internal/db"
 )
 
-func TestDraftStore_CRUD(t *testing.T) {
+func TestDraftStore_SaveDraft(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -46,7 +46,7 @@ func TestDraftStore_CRUD(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
-func TestDraftStore_PerLocaleMergeAndDelete(t *testing.T) {
+func TestDraftStore_DeleteDraftLocales(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -79,7 +79,7 @@ func TestDraftStore_PerLocaleMergeAndDelete(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
-func TestLocalGitStore_PreviewDraftIsolated(t *testing.T) {
+func TestLocalGitStore_PreviewDraft_Isolated(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

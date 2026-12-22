@@ -95,9 +95,31 @@ type handler struct {
 	draftPreview    bool
 	previewURL      string
 	draftPreviewURL string
-	allowedOrigin   string
+	allowedOrigin   *originSpec
 	secureCookie    bool
 	logger          *slog.Logger
+}
+
+type originSpec struct {
+	scheme string
+	host   string
+	port   string
+}
+
+func parseOriginSpec(raw string) (*originSpec, error) {
+	if raw == "" || raw == "null" {
+		return nil, fmt.Errorf("invalid origin %q", raw)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil, fmt.Errorf("invalid origin %q", raw)
+	}
+	host, port := splitHostPortDefault(u.Host, u.Scheme)
+	return &originSpec{
+		scheme: strings.ToLower(u.Scheme),
+		host:   host,
+		port:   port,
+	}, nil
 }
 
 // New builds the HTTP handler serving the CMS API, embedded admin UI, and optional preview handlers.
@@ -131,6 +153,15 @@ func New(cfg Config) (http.Handler, error) {
 		draftPreviewURL = "/draft-preview/"
 	}
 
+	var allowedOrigin *originSpec
+	if raw := strings.TrimSpace(cfg.AllowedOrigin); raw != "" {
+		parsed, pErr := parseOriginSpec(raw)
+		if pErr != nil {
+			return nil, fmt.Errorf("server: %w", pErr)
+		}
+		allowedOrigin = parsed
+	}
+
 	h := &handler{
 		siteID:          siteID,
 		schema:          cfg.Schema,
@@ -141,7 +172,7 @@ func New(cfg Config) (http.Handler, error) {
 		draftPreview:    draftPreviewURL != "",
 		previewURL:      previewURL,
 		draftPreviewURL: draftPreviewURL,
-		allowedOrigin:   strings.TrimSpace(cfg.AllowedOrigin),
+		allowedOrigin:   allowedOrigin,
 		secureCookie:    cfg.SecureCookie,
 		logger:          logger,
 	}
@@ -208,7 +239,7 @@ func withStaticMIME(next http.Handler) http.Handler {
 
 func (h *handler) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if h.allowedOrigin != "" && !hostMatchesOrigin(r.Host, h.allowedOrigin) {
+		if h.allowedOrigin != nil && !hostMatchesSpec(r.Host, h.allowedOrigin) {
 			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden host"})
 			return
 		}
@@ -243,43 +274,32 @@ func splitHostPortDefault(rawHost, scheme string) (string, string) {
 	return strings.ToLower(strings.Trim(rawHost, "[]")), port
 }
 
-func hostsEquivalent(hostA, schemeA, hostB, schemeB string) bool {
-	ha, pa := splitHostPortDefault(hostA, schemeA)
-	hb, pb := splitHostPortDefault(hostB, schemeB)
-	if pa != pb {
+func hostPortEquivalent(hostA, portA, hostB, portB string) bool {
+	if portA != portB {
 		return false
 	}
-	if ha == hb {
+	if hostA == hostB {
 		return true
 	}
-	return isLoopbackHost(ha) && isLoopbackHost(hb)
+	return isLoopbackHost(hostA) && isLoopbackHost(hostB)
 }
 
-func hostMatchesOrigin(reqHost, allowedOrigin string) bool {
-	u, err := url.Parse(allowedOrigin)
-	if err != nil || u.Host == "" {
-		return false
-	}
-	return hostsEquivalent(reqHost, u.Scheme, u.Host, u.Scheme)
+func hostMatchesSpec(reqHost string, spec *originSpec) bool {
+	rh, rp := splitHostPortDefault(reqHost, spec.scheme)
+	return hostPortEquivalent(rh, rp, spec.host, spec.port)
 }
 
-func originAllowed(origin, reqHost, allowedOrigin string) bool {
-	if origin == "null" {
+func originAllowed(origin, reqHost string, allowed *originSpec) bool {
+	spec, err := parseOriginSpec(origin)
+	if err != nil {
 		return false
 	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-		return false
+	if allowed != nil {
+		return spec.scheme == allowed.scheme &&
+			hostPortEquivalent(spec.host, spec.port, allowed.host, allowed.port)
 	}
-	if hostsEquivalent(u.Host, u.Scheme, reqHost, u.Scheme) {
-		return true
-	}
-	if allowedOrigin != "" {
-		if au, aErr := url.Parse(allowedOrigin); aErr == nil && au.Host != "" {
-			return hostsEquivalent(u.Host, u.Scheme, au.Host, au.Scheme)
-		}
-	}
-	return false
+	rh, rp := splitHostPortDefault(reqHost, spec.scheme)
+	return hostPortEquivalent(spec.host, spec.port, rh, rp)
 }
 
 func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -351,8 +371,12 @@ func (h *handler) clearSessionCookie(w http.ResponseWriter) {
 	})
 }
 
+type sessionAuthenticator interface {
+	AuthenticateSession(ctx context.Context, rawToken string) (*auth.User, error)
+}
+
 // NewPreviewHandler returns a handler serving dir at root "/", guarded by authSvc when non-nil.
-func NewPreviewHandler(dir string, authSvc *auth.Service) http.Handler {
+func NewPreviewHandler(dir string, authSvc sessionAuthenticator) http.Handler {
 	fsHandler := http.FileServerFS(os.DirFS(dir))
 	if authSvc == nil {
 		return fsHandler
@@ -705,22 +729,30 @@ func (h *handler) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
-	col := r.PathValue("collection")
-	slug := r.PathValue("slug")
+func (h *handler) decodeLocalesOrDraft(w http.ResponseWriter, r *http.Request, col, slug string) (map[string]map[string]any, bool) {
 	var payload savePayload
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil && !errors.Is(err, io.EOF) {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
-		return
+		return nil, false
 	}
 	locales := payload.Locales
 	if len(locales) == 0 && h.drafts != nil {
 		draft, err := h.drafts.GetDraft(r.Context(), col, slug)
 		if err != nil {
 			h.writeError(w, err)
-			return
+			return nil, false
 		}
 		locales = draft.Locales
+	}
+	return locales, true
+}
+
+func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
+	col := r.PathValue("collection")
+	slug := r.PathValue("slug")
+	locales, ok := h.decodeLocalesOrDraft(w, r, col, slug)
+	if !ok {
+		return
 	}
 	build, err := h.store.PreviewDraft(r.Context(), col, slug, locales)
 	if err != nil {
@@ -740,19 +772,9 @@ func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
 	col := r.PathValue("collection")
 	slug := r.PathValue("slug")
-	var payload savePayload
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil && !errors.Is(err, io.EOF) {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+	locales, ok := h.decodeLocalesOrDraft(w, r, col, slug)
+	if !ok {
 		return
-	}
-	locales := payload.Locales
-	if len(locales) == 0 && h.drafts != nil {
-		draft, err := h.drafts.GetDraft(r.Context(), col, slug)
-		if err != nil {
-			h.writeError(w, err)
-			return
-		}
-		locales = draft.Locales
 	}
 	res, err := h.store.SaveEntry(r.Context(), col, slug, locales, false)
 	if err != nil {
@@ -801,8 +823,6 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, auth.ErrUnauthorized):
 		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
-	case errors.Is(err, auth.ErrForbidden):
-		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case errors.Is(err, auth.ErrRateLimited):
 		h.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
 	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, store.ErrInvalidSlug), errors.Is(err, schema.ErrValidation):

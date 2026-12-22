@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"github.com/go-webauthn/webauthn/protocol"
 
@@ -86,6 +87,7 @@ func (f *fakeStore) PreviewDraft(_ context.Context, _, _ string, _ map[string]ma
 }
 
 type fakeDraftStore struct {
+	mu    sync.Mutex
 	draft *store.Draft
 	slugs map[string]bool
 	err   error
@@ -94,6 +96,8 @@ type fakeDraftStore struct {
 var _ draftStore = (*fakeDraftStore)(nil)
 
 func (f *fakeDraftStore) GetDraft(_ context.Context, _, _ string) (*store.Draft, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -104,6 +108,8 @@ func (f *fakeDraftStore) GetDraft(_ context.Context, _, _ string) (*store.Draft,
 }
 
 func (f *fakeDraftStore) SaveDraft(_ context.Context, col, slug string, locales map[string]map[string]any, by string) (*store.Draft, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -112,6 +118,8 @@ func (f *fakeDraftStore) SaveDraft(_ context.Context, col, slug string, locales 
 }
 
 func (f *fakeDraftStore) DeleteDraft(_ context.Context, _, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
@@ -120,6 +128,8 @@ func (f *fakeDraftStore) DeleteDraft(_ context.Context, _, _ string) error {
 }
 
 func (f *fakeDraftStore) DeleteDraftLocales(_ context.Context, _, _ string, locales []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
@@ -137,6 +147,8 @@ func (f *fakeDraftStore) DeleteDraftLocales(_ context.Context, _, _ string, loca
 }
 
 func (f *fakeDraftStore) ListDraftSlugs(_ context.Context, _ string) (map[string]bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return nil, f.err
 	}

@@ -289,50 +289,73 @@ func TestNew_PublishSingleLocalePreservesOtherDraft(t *testing.T) {
 
 func TestNew_CSRFAndOriginWithoutAuth(t *testing.T) {
 	tests := map[string]struct {
-		host       string
-		origin     string
-		csrf       string
-		wantStatus int
-		wantSubstr string
+		allowedOrigin string
+		host          string
+		origin        string
+		csrf          string
+		wantStatus    int
+		wantSubstr    string
 	}{
 		"missing csrf header returns 403": {
-			host:       "127.0.0.1:4199",
-			wantStatus: http.StatusForbidden,
-			wantSubstr: "missing csrf header",
+			allowedOrigin: "http://127.0.0.1:4199",
+			host:          "127.0.0.1:4199",
+			wantStatus:    http.StatusForbidden,
+			wantSubstr:    "missing csrf header",
 		},
 		"cross-origin request returns 403": {
-			host:       "127.0.0.1:4199",
-			origin:     "https://evil.example",
-			csrf:       csrfHeaderValue,
-			wantStatus: http.StatusForbidden,
-			wantSubstr: "forbidden origin",
+			allowedOrigin: "http://127.0.0.1:4199",
+			host:          "127.0.0.1:4199",
+			origin:        "https://evil.example",
+			csrf:          csrfHeaderValue,
+			wantStatus:    http.StatusForbidden,
+			wantSubstr:    "forbidden origin",
 		},
 		"null origin returns 403": {
-			host:       "127.0.0.1:4199",
-			origin:     "null",
-			csrf:       csrfHeaderValue,
-			wantStatus: http.StatusForbidden,
-			wantSubstr: "forbidden origin",
+			allowedOrigin: "http://127.0.0.1:4199",
+			host:          "127.0.0.1:4199",
+			origin:        "null",
+			csrf:          csrfHeaderValue,
+			wantStatus:    http.StatusForbidden,
+			wantSubstr:    "forbidden origin",
 		},
 		"mismatched host returns 403": {
-			host:       "evil.example:4199",
-			csrf:       csrfHeaderValue,
-			wantStatus: http.StatusForbidden,
-			wantSubstr: "forbidden host",
+			allowedOrigin: "http://127.0.0.1:4199",
+			host:          "evil.example:4199",
+			csrf:          csrfHeaderValue,
+			wantStatus:    http.StatusForbidden,
+			wantSubstr:    "forbidden host",
+		},
+		"http downgrade rejected for https origin": {
+			allowedOrigin: "https://cms.foalk.co.jp",
+			host:          "cms.foalk.co.jp",
+			origin:        "http://cms.foalk.co.jp",
+			csrf:          csrfHeaderValue,
+			wantStatus:    http.StatusForbidden,
+			wantSubstr:    "forbidden origin",
+		},
+		"matching https origin succeeds": {
+			allowedOrigin: "https://cms.foalk.co.jp",
+			host:          "cms.foalk.co.jp",
+			origin:        "https://cms.foalk.co.jp",
+			csrf:          csrfHeaderValue,
+			wantStatus:    http.StatusOK,
+			wantSubstr:    `"ok"`,
 		},
 		"same origin loopback ip succeeds": {
-			host:       "127.0.0.1:4199",
-			origin:     "http://127.0.0.1:4199",
-			csrf:       csrfHeaderValue,
-			wantStatus: http.StatusOK,
-			wantSubstr: `"ok"`,
+			allowedOrigin: "http://127.0.0.1:4199",
+			host:          "127.0.0.1:4199",
+			origin:        "http://127.0.0.1:4199",
+			csrf:          csrfHeaderValue,
+			wantStatus:    http.StatusOK,
+			wantSubstr:    `"ok"`,
 		},
 		"equivalent localhost origin succeeds": {
-			host:       "localhost:4199",
-			origin:     "http://localhost:4199",
-			csrf:       csrfHeaderValue,
-			wantStatus: http.StatusOK,
-			wantSubstr: `"ok"`,
+			allowedOrigin: "http://127.0.0.1:4199",
+			host:          "localhost:4199",
+			origin:        "http://localhost:4199",
+			csrf:          csrfHeaderValue,
+			wantStatus:    http.StatusOK,
+			wantSubstr:    `"ok"`,
 		},
 	}
 
@@ -341,7 +364,7 @@ func TestNew_CSRFAndOriginWithoutAuth(t *testing.T) {
 			h, err := New(Config{
 				Schema:        testServerSchema(),
 				Store:         &fakeStore{saveResult: &store.SaveResult{Commit: "ok"}},
-				AllowedOrigin: "http://127.0.0.1:4199",
+				AllowedOrigin: tt.allowedOrigin,
 			})
 			require.NoError(t, err)
 

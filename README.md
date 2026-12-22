@@ -73,7 +73,7 @@ See [docs/design-system.md](./docs/design-system.md) for the admin UI stylesheet
 
 - **Milestone 1 (done):** `config.yml` compat subset → `Schema IR`, `LocalGitStore` + auto-commit + build hook, embedded Admin UI, `/preview/`.
 - **Milestone 2 (done):** Pure-Go SQLite, email magic-link + Passkey (WebAuthn) auth, CSRF guard, isolated draft → preview → publish workflow, optional remote `git push`.
-- **Milestone 3 (next):** Public OSS release (MIT), TypeScript `.d.ts` generation from `Schema IR`, optional `GitHubAPIStore` / PR review mode.
+- **Milestone 3 (in progress):** `udone-cms types` TypeScript `.d.ts` generation (done), public OSS release (MIT), optional `GitHubAPIStore` / PR review mode.
 
 ## License
 

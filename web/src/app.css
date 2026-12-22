@@ -59,9 +59,13 @@
 
     /* Spacing */
     --space-1: 4px;
+    --space-1-5: 6px;
     --space-2: 8px;
+    --space-2-5: 10px;
     --space-3: 12px;
+    --space-3-5: 14px;
     --space-4: 16px;
+    --space-4-5: 18px;
     --space-5: 20px;
     --space-6: 24px;
     --space-7: 28px;
@@ -1192,6 +1196,20 @@
     display: flex;
     gap: 6px;
     flex-shrink: 0;
+  }
+
+  .scalar-list-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    min-width: 0;
+  }
+
+  .scalar-list-row input[type="text"] {
+    min-height: var(--control-h);
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-control);
   }
 
   .list-item-body {
