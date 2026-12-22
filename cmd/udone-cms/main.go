@@ -3,18 +3,23 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/udone-dev/cms/internal/auth"
+	"github.com/udone-dev/cms/internal/db"
 	"github.com/udone-dev/cms/internal/schema"
 	"github.com/udone-dev/cms/internal/server"
 	"github.com/udone-dev/cms/internal/store"
@@ -37,10 +42,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	rootDir := fs.String("root", ".", "site repository root directory")
 	configRel := fs.String("config", "admin/config.yml", "path to CMS config relative to -root")
 	addr := fs.String("addr", "127.0.0.1:4199", "HTTP listen address")
-	buildCmd := fs.String("build", "", "optional build command executed after each save (e.g. \"udone build\")")
+	buildCmd := fs.String("build", "", "optional build command executed on publish/preview (e.g. \"udone build\")")
 	distRel := fs.String("dist", "", "optional built output directory relative to -root, served at /preview/")
-	autoCommit := fs.Bool("commit", true, "automatically commit saved changes to local Git")
+	autoCommit := fs.Bool("commit", true, "automatically commit published changes to local Git")
+	autoPush := fs.Bool("push", false, "automatically git push after committing published changes")
 	siteID := fs.String("site-id", "default", "site identifier")
+
+	dbPath := fs.String("db", ".udone-cms.db", "SQLite database path (relative to -root, or empty to disable drafts/auth)")
+	enableAuth := fs.Bool("auth", false, "enable email magic-link + passkey authentication")
+	adminEmail := fs.String("admin-email", "", "seed an initial admin user (implies -auth)")
+	origin := fs.String("origin", "", "public origin URL for auth cookies and WebAuthn (defaults to http://<addr>)")
+	rpID := fs.String("rp-id", "", "WebAuthn RP ID (defaults to hostname of -origin)")
+
+	smtpHost := fs.String("smtp-host", "", "SMTP host for sending magic-link emails (defaults to log output)")
+	smtpPort := fs.Int("smtp-port", 587, "SMTP port")
+	smtpUser := fs.String("smtp-user", "", "SMTP username")
+	smtpPass := fs.String("smtp-pass", "", "SMTP password")
+	smtpFrom := fs.String("smtp-from", "", "SMTP From address")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -64,13 +82,88 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	}
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	var conn *sql.DB
+	var draftStore *store.DraftStore
+	var authSvc *auth.Service
+
+	authOn := *enableAuth || strings.TrimSpace(*adminEmail) != ""
+	if *dbPath != "" {
+		resolvedDB := *dbPath
+		if !filepath.IsAbs(resolvedDB) {
+			resolvedDB = filepath.Join(absRoot, resolvedDB)
+		}
+		conn, err = db.Open(ctx, resolvedDB)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			retErr = errors.Join(retErr, conn.Close())
+		}()
+		draftStore = store.NewDraftStore(conn, *siteID)
+	} else if authOn {
+		return fmt.Errorf("-auth requires -db to be set")
+	}
+
+	originURL := strings.TrimSpace(*origin)
+	if originURL == "" {
+		originURL = "http://" + *addr
+	}
+	secureCookie := false
+	if parsed, pErr := url.Parse(originURL); pErr == nil && parsed.Scheme == "https" {
+		secureCookie = true
+	}
+
+	if authOn {
+		var mailer auth.Mailer = &auth.LogMailer{Logger: logger}
+		if *smtpHost != "" {
+			mailer, err = auth.NewSMTPMailer(auth.SMTPConfig{
+				Host: *smtpHost,
+				Port: *smtpPort,
+				User: *smtpUser,
+				Pass: *smtpPass,
+				From: *smtpFrom,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		authSvc, err = auth.NewService(auth.Config{
+			DB:            conn,
+			Origin:        originURL,
+			RPID:          *rpID,
+			RPDisplayName: "Udone CMS",
+			Mailer:        mailer,
+			Logger:        logger,
+		})
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(*adminEmail) != "" {
+			if _, err := authSvc.EnsureUser(ctx, *adminEmail, "admin"); err != nil {
+				return fmt.Errorf("seed admin user: %w", err)
+			}
+		}
+	}
+
+	draftPreviewDir := ""
+	if *buildCmd != "" && draftStore != nil {
+		draftPreviewDir = filepath.Join(os.TempDir(), "udone-cms-draft-"+*siteID)
+		if err := os.MkdirAll(draftPreviewDir, 0o755); err != nil {
+			return fmt.Errorf("create draft preview dir: %w", err)
+		}
+	}
+
 	gitStore, err := store.NewLocalGitStore(store.Options{
-		SiteID:     *siteID,
-		RootDir:    absRoot,
-		Schema:     sch,
-		AutoCommit: *autoCommit,
-		BuildCmd:   *buildCmd,
-		Logger:     logger,
+		SiteID:          *siteID,
+		RootDir:         absRoot,
+		Schema:          sch,
+		AutoCommit:      *autoCommit,
+		AutoPush:        *autoPush,
+		BuildCmd:        *buildCmd,
+		DraftPreviewDir: draftPreviewDir,
+		DistRelDir:      *distRel,
+		Logger:          logger,
 	})
 	if err != nil {
 		return err
@@ -89,11 +182,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	}
 
 	handler, err := server.New(server.Config{
-		SiteID:  *siteID,
-		Schema:  sch,
-		Store:   gitStore,
-		DistDir: distDir,
-		Logger:  logger,
+		SiteID:       *siteID,
+		Schema:       sch,
+		Store:        gitStore,
+		Drafts:       draftStore,
+		Auth:         authSvc,
+		DistDir:      distDir,
+		DraftDistDir: draftPreviewDir,
+		SecureCookie: secureCookie,
+		Logger:       logger,
 	})
 	if err != nil {
 		return err
@@ -113,11 +210,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		close(errCh)
 	}()
 
-	fmt.Fprintf(stdout, "udone-cms listening on http://%s/\n", *addr)
+	fmt.Fprintf(stdout, "udone-cms listening on %s/\n", originURL)
 	fmt.Fprintf(stdout, "  root:   %s\n", absRoot)
 	fmt.Fprintf(stdout, "  config: %s\n", cfgPath)
+	fmt.Fprintf(stdout, "  auth:   %v\n", authOn)
 	if distDir != "" {
-		fmt.Fprintf(stdout, "  preview: http://%s/preview/\n", *addr)
+		fmt.Fprintf(stdout, "  preview: %s/preview/\n", originURL)
+	}
+	if draftPreviewDir != "" {
+		fmt.Fprintf(stdout, "  draft:   %s/draft-preview/\n", originURL)
 	}
 
 	select {

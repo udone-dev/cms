@@ -3,11 +3,14 @@
 A lightweight, standalone Go single-binary CMS designed for static sites and the [Udone](https://udone.dev) ecosystem.
 
 - Reads a Sveltia / Decap `config.yml` compatibility subset into an internal normalized `Schema IR`.
-- Stores content as Markdown + YAML front matter files (`LocalGitStore`) with automatic local Git commits.
-- Runs any configured build command on save (defaulting to your static site build such as `udone build`).
+- Stores content as Markdown + YAML front matter files (`LocalGitStore`) with automatic local Git commits and optional remote `git push`.
+- Embeds pure-Go SQLite (`modernc.org/sqlite`, zero CGO) for **email magic-link + Passkey (WebAuthn) authentication** and **draft → preview → publish** workflows.
+- Runs any configured build command on publish/draft-preview (e.g. `udone build`).
 - Embeds a zero-dependency admin UI directly in the Go binary — no Node.js, external database, or Docker required.
 
 ## Quick start
+
+Local editing (no login required):
 
 ```bash
 go build -o udone-cms ./cmd/udone-cms
@@ -19,7 +22,20 @@ go build -o udone-cms ./cmd/udone-cms
   -addr 127.0.0.1:4199
 ```
 
-Open `http://127.0.0.1:4199/` to edit content and `http://127.0.0.1:4199/preview/` to view the built site.
+With email magic-link + Passkey auth (in local dev, magic links are logged to stderr unless `-smtp-host` is configured):
+
+```bash
+./udone-cms \
+  -root /path/to/site \
+  -config admin/config.yml \
+  -build "udone build" \
+  -dist dist \
+  -auth \
+  -admin-email you@example.com \
+  -addr 127.0.0.1:4199
+```
+
+Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated draft builds, and `/preview/` for the live built site.
 
 ## Flags
 
@@ -28,24 +44,33 @@ Open `http://127.0.0.1:4199/` to edit content and `http://127.0.0.1:4199/preview
 | `-root` | `.` | Site repository root directory |
 | `-config` | `admin/config.yml` | Path to CMS config relative to `-root` |
 | `-addr` | `127.0.0.1:4199` | HTTP listen address |
-| `-build` | `""` | Optional shell command run after each save (e.g. `udone build`) |
+| `-build` | `""` | Optional shell command run on publish and draft preview |
 | `-dist` | `""` | Optional built output directory relative to `-root`, served at `/preview/` |
-| `-commit` | `true` | Automatically commit saved changes to local Git |
-| `-site-id` | `default` | Internal site identifier (reserves multi-tenant isolation boundary) |
+| `-commit` | `true` | Automatically commit published changes to local Git |
+| `-push` | `false` | Automatically run `git push` after committing published changes |
+| `-db` | `.udone-cms.db` | SQLite database path (empty disables drafts and auth) |
+| `-auth` | `false` | Enable email magic-link + Passkey authentication |
+| `-admin-email` | `""` | Seed initial admin user email (implies `-auth`) |
+| `-origin` | `http://<addr>` | Public origin URL for cookies and WebAuthn |
+| `-rp-id` | origin host | WebAuthn Relying Party ID |
+| `-smtp-host` / `-smtp-port` / `-smtp-user` / `-smtp-pass` / `-smtp-from` | — | SMTP settings for magic-link delivery (logs to stderr when omitted) |
+| `-site-id` | `default` | Internal site identifier (multi-tenant isolation boundary) |
 
 ## Architecture
 
 - `internal/schema` — Normalized `Schema IR` and Sveltia / Decap `config.yml` parser + validator.
-- `internal/store` — Front matter codec and `LocalGitStore` (filesystem via `os.Root`, local Git commit, build hook, media uploads).
-- `internal/server` — JSON API, embedded admin UI handler, and optional `/preview/` static server.
+- `internal/db` — Pure-Go SQLite connection and idempotent migrations.
+- `internal/auth` — Magic-link tokens, sessions, rate limiting, SMTP/Log mailers, and WebAuthn Passkeys.
+- `internal/store` — Front matter codec, `DraftStore`, and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
+- `internal/server` — JSON API, CSRF guard, session middleware, embedded admin UI, `/preview/`, and `/draft-preview/`.
 - `internal/ui` — Zero-dependency static admin UI embedded into the binary via `go:embed`.
 - `cmd/udone-cms` — CLI entrypoint with graceful shutdown.
 
 ## Roadmap
 
-- **Milestone 1 (done):** `config.yml` compat subset → `Schema IR`, `LocalGitStore` + auto-commit + build hook, embedded schema-driven Admin UI, `/preview/`.
-- **Milestone 2 (next):** Embedded SQLite for email magic-link auth, draft → preview → publish workflow, optional remote Git sync.
-- **Milestone 3:** Public OSS release (MIT), TypeScript `.d.ts` generation from `Schema IR`, optional `GitHubAPIStore` / PR review mode.
+- **Milestone 1 (done):** `config.yml` compat subset → `Schema IR`, `LocalGitStore` + auto-commit + build hook, embedded Admin UI, `/preview/`.
+- **Milestone 2 (done):** Pure-Go SQLite, email magic-link + Passkey (WebAuthn) auth, CSRF guard, isolated draft → preview → publish workflow, optional remote `git push`.
+- **Milestone 3 (next):** Public OSS release (MIT), TypeScript `.d.ts` generation from `Schema IR`, optional `GitHubAPIStore` / PR review mode.
 
 ## License
 

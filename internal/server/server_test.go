@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/udone-dev/cms/internal/auth"
 	"github.com/udone-dev/cms/internal/schema"
 	"github.com/udone-dev/cms/internal/store"
 )
@@ -109,6 +110,49 @@ func TestServer_Endpoints(t *testing.T) {
 			assert.Contains(t, rec.Body.String(), tt.wantSubstr)
 		})
 	}
+}
+
+func TestServer_AuthAndCSRF(t *testing.T) {
+	fa := &fakeAuth{
+		user:  &auth.User{ID: "u1", Email: "daichi@foalk.co.jp", Role: "admin"},
+		token: "valid-sess",
+	}
+	h, err := New(Config{
+		Schema: testServerSchema(),
+		Store:  &fakeStore{},
+		Drafts: &fakeDraftStore{},
+		Auth:   fa,
+	})
+	require.NoError(t, err)
+
+	// Unauthenticated schema request returns 401.
+	req := httptest.NewRequest(http.MethodGet, "/api/schema", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// Mutating request without CSRF header returns 403.
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/magic-link", bytes.NewBufferString(`{"email":"daichi@foalk.co.jp"}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+
+	// Authenticated draft save with CSRF header succeeds.
+	req = httptest.NewRequest(http.MethodPut, "/api/collections/company/entries/index/draft", bytes.NewBufferString(`{"locales":{"ja":{"title":"Draft"}}}`))
+	req.Header.Set(csrfHeaderName, csrfHeaderValue)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "valid-sess"})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"Draft"`)
+
+	// Publish clears draft and returns commit/build result.
+	req = httptest.NewRequest(http.MethodPost, "/api/collections/company/entries/index/publish", nil)
+	req.Header.Set(csrfHeaderName, csrfHeaderValue)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "valid-sess"})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
 func TestServer_UploadMedia(t *testing.T) {

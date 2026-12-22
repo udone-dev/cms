@@ -37,9 +37,10 @@ var (
 
 // EntrySummary represents one entry in a collection listing.
 type EntrySummary struct {
-	Slug    string   `json:"slug"`
-	Summary string   `json:"summary"`
-	Locales []string `json:"locales"`
+	Slug     string   `json:"slug"`
+	Summary  string   `json:"summary"`
+	Locales  []string `json:"locales"`
+	HasDraft bool     `json:"hasDraft,omitempty"`
 }
 
 // Entry holds all locale documents for a single collection entry.
@@ -57,34 +58,42 @@ type BuildResult struct {
 	Output     string `json:"output,omitempty"`
 }
 
-// SaveResult contains the saved entry plus optional Git commit and build status.
+// SaveResult contains the saved entry plus optional Git commit, push, and build status.
 type SaveResult struct {
-	Entry  Entry       `json:"entry"`
-	Commit string      `json:"commit,omitempty"`
-	Build  BuildResult `json:"build"`
+	Entry     Entry       `json:"entry"`
+	Commit    string      `json:"commit,omitempty"`
+	Pushed    bool        `json:"pushed,omitempty"`
+	PushError string      `json:"pushError,omitempty"`
+	Build     BuildResult `json:"build"`
 }
 
 // Options configures a LocalGitStore instance.
 type Options struct {
-	SiteID     string
-	RootDir    string
-	Schema     *schema.Schema
-	AutoCommit bool
-	BuildCmd   string
-	Logger     *slog.Logger
+	SiteID          string
+	RootDir         string
+	Schema          *schema.Schema
+	AutoCommit      bool
+	AutoPush        bool
+	BuildCmd        string
+	DraftPreviewDir string
+	DistRelDir      string
+	Logger          *slog.Logger
 }
 
 // LocalGitStore persists entries as Markdown/YAML files inside a local site root,
 // optionally committing to Git and running a build hook on save.
 type LocalGitStore struct {
-	root       *os.Root
-	rootDir    string
-	siteID     string
-	schema     *schema.Schema
-	autoCommit bool
-	buildCmd   string
-	logger     *slog.Logger
-	mu         sync.Mutex
+	root            *os.Root
+	rootDir         string
+	siteID          string
+	schema          *schema.Schema
+	autoCommit      bool
+	autoPush        bool
+	buildCmd        string
+	draftPreviewDir string
+	distRelDir      string
+	logger          *slog.Logger
+	mu              sync.Mutex
 }
 
 // NewLocalGitStore opens rootDir via os.Root and returns a configured store.
@@ -111,14 +120,21 @@ func NewLocalGitStore(opts Options) (*LocalGitStore, error) {
 	if siteID == "" {
 		siteID = "default"
 	}
+	distRel := cleanSlash(opts.DistRelDir)
+	if distRel == "" {
+		distRel = "dist"
+	}
 	return &LocalGitStore{
-		root:       root,
-		rootDir:    absRoot,
-		siteID:     siteID,
-		schema:     opts.Schema,
-		autoCommit: opts.AutoCommit,
-		buildCmd:   strings.TrimSpace(opts.BuildCmd),
-		logger:     logger,
+		root:            root,
+		rootDir:         absRoot,
+		siteID:          siteID,
+		schema:          opts.Schema,
+		autoCommit:      opts.AutoCommit,
+		autoPush:        opts.AutoPush,
+		buildCmd:        strings.TrimSpace(opts.BuildCmd),
+		draftPreviewDir: opts.DraftPreviewDir,
+		distRelDir:      distRel,
+		logger:          logger,
 	}, nil
 }
 
@@ -302,20 +318,33 @@ func (s *LocalGitStore) SaveEntry(
 	}
 
 	commitSHA := ""
+	pushed := false
+	pushErrMsg := ""
 	if s.autoCommit && s.hasGitDir() {
 		sha, err := s.gitCommit(ctx, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
 		if err != nil {
 			return nil, err
 		}
 		commitSHA = sha
+		if s.autoPush && commitSHA != "" {
+			if out, err := s.execGit(ctx, "push"); err != nil {
+				pushErrMsg = strings.TrimSpace(out)
+				if pushErrMsg == "" {
+					pushErrMsg = err.Error()
+				}
+			} else {
+				pushed = true
+			}
+		}
 	}
 
-	build := s.runBuild(ctx)
+	build := s.runBuildIn(ctx, s.rootDir)
 	s.logger.Info("entry saved",
 		"site_id", s.siteID,
 		"collection", collectionName,
 		"slug", slug,
 		"commit", commitSHA,
+		"pushed", pushed,
 		"build_ran", build.Ran,
 		"build_ok", build.OK,
 	)
@@ -326,8 +355,10 @@ func (s *LocalGitStore) SaveEntry(
 			Slug:       slug,
 			Locales:    locales,
 		},
-		Commit: commitSHA,
-		Build:  build,
+		Commit:    commitSHA,
+		Pushed:    pushed,
+		PushError: pushErrMsg,
+		Build:     build,
 	}, nil
 }
 
@@ -438,7 +469,89 @@ func (s *LocalGitStore) execGit(ctx context.Context, args ...string) (string, er
 	return string(out), err
 }
 
-func (s *LocalGitStore) runBuild(ctx context.Context) BuildResult {
+// PreviewDraft builds the site in an isolated temporary workspace with the draft
+// overlaid, copying the built output into DraftPreviewDir without touching live files.
+func (s *LocalGitStore) PreviewDraft(
+	ctx context.Context,
+	collectionName, slug string,
+	locales map[string]map[string]any,
+) (res BuildResult, retErr error) {
+	if err := ctx.Err(); err != nil {
+		return BuildResult{}, err
+	}
+	if !slugPattern.MatchString(slug) {
+		return BuildResult{}, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
+	}
+	col, ok := s.schema.Collection(collectionName)
+	if !ok {
+		return BuildResult{}, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
+	}
+	if s.buildCmd == "" {
+		return BuildResult{}, fmt.Errorf("%w: build command is not configured", ErrNotAllowed)
+	}
+	if s.draftPreviewDir == "" {
+		return BuildResult{}, fmt.Errorf("%w: draft preview dir is not configured", ErrNotAllowed)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tmpDir, err := os.MkdirTemp("", "udone-cms-build-*")
+	if err != nil {
+		return BuildResult{}, fmt.Errorf("store: create temp build dir: %w", err)
+	}
+	defer func() {
+		if rmErr := os.RemoveAll(tmpDir); rmErr != nil {
+			s.logger.Warn("remove temp build dir failed", "dir", tmpDir, "err", rmErr)
+		}
+	}()
+
+	if err := copyDirFiltered(s.rootDir, tmpDir, map[string]bool{
+		".git":         true,
+		"node_modules": true,
+		s.distRelDir:   true,
+	}); err != nil {
+		return BuildResult{}, fmt.Errorf("store: copy site to temp dir: %w", err)
+	}
+
+	fieldOrder := make([]string, 0, len(col.Fields))
+	for _, f := range col.Fields {
+		fieldOrder = append(fieldOrder, f.Name)
+	}
+	for loc, data := range locales {
+		if err := schema.ValidateEntry(col, data); err != nil {
+			return BuildResult{}, err
+		}
+		body, _ := data["body"].(string)
+		formatted, err := FormatDocument(data, fieldOrder, body)
+		if err != nil {
+			return BuildResult{}, fmt.Errorf("format draft %s/%s (%s): %w", collectionName, slug, loc, err)
+		}
+		dest := filepath.Join(tmpDir, filepath.FromSlash(s.entryRelPath(col, loc, slug)))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return BuildResult{}, fmt.Errorf("create draft dir: %w", err)
+		}
+		if err := os.WriteFile(dest, formatted, 0o644); err != nil {
+			return BuildResult{}, fmt.Errorf("write draft file: %w", err)
+		}
+	}
+
+	build := s.runBuildIn(ctx, tmpDir)
+	if !build.OK {
+		return build, nil
+	}
+
+	builtDist := filepath.Join(tmpDir, filepath.FromSlash(s.distRelDir))
+	if err := os.RemoveAll(s.draftPreviewDir); err != nil {
+		return build, fmt.Errorf("store: clear draft preview dir: %w", err)
+	}
+	if err := copyDirFiltered(builtDist, s.draftPreviewDir, nil); err != nil {
+		return build, fmt.Errorf("store: copy built draft preview: %w", err)
+	}
+	return build, nil
+}
+
+func (s *LocalGitStore) runBuildIn(ctx context.Context, dir string) BuildResult {
 	if s.buildCmd == "" {
 		return BuildResult{Ran: false}
 	}
@@ -449,7 +562,7 @@ func (s *LocalGitStore) runBuild(ctx context.Context) BuildResult {
 	} else {
 		cmd = exec.CommandContext(ctx, "sh", "-c", s.buildCmd)
 	}
-	cmd.Dir = s.rootDir
+	cmd.Dir = dir
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
@@ -460,6 +573,41 @@ func (s *LocalGitStore) runBuild(ctx context.Context) BuildResult {
 		DurationMs: time.Since(start).Milliseconds(),
 		Output:     strings.TrimSpace(buf.String()),
 	}
+}
+
+func copyDirFiltered(src, dst string, skip map[string]bool) error {
+	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return os.MkdirAll(dst, 0o755)
+		}
+		top := strings.Split(filepath.ToSlash(rel), "/")[0]
+		if skip != nil && skip[top] {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		// Skip SQLite database files inside root when cloning into temp workspace.
+		if strings.HasSuffix(d.Name(), ".db") || strings.HasSuffix(d.Name(), ".db-wal") || strings.HasSuffix(d.Name(), ".db-shm") {
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, data, 0o644)
+	})
 }
 
 func renderSummary(tmpl string, fields map[string]any, fallback string) string {

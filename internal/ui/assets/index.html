@@ -8,7 +8,27 @@
     <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
-    <div class="shell">
+    <div id="login-view" class="login-view" hidden>
+      <div class="login-card">
+        <div class="brand">
+          <span class="brand-mark">U</span>
+          <div>
+            <strong>Udone CMS</strong>
+            <small>Sign in to edit content</small>
+          </div>
+        </div>
+        <div id="login-status" class="status-banner" hidden></div>
+        <form id="magic-form" class="login-form">
+          <label class="field-label" for="login-email">Email</label>
+          <input id="login-email" type="email" placeholder="you@example.com" required autocomplete="email" />
+          <button id="magic-btn" class="btn-primary" type="submit">Send magic link</button>
+        </form>
+        <div class="login-divider"><span>or</span></div>
+        <button id="passkey-login-btn" class="btn-ghost btn-block" type="button">Sign in with Passkey</button>
+      </div>
+    </div>
+
+    <div id="app-shell" class="shell" hidden>
       <aside class="sidebar">
         <div class="brand">
           <span class="brand-mark">U</span>
@@ -29,18 +49,31 @@
           <nav id="entries"></nav>
         </div>
         <div class="sidebar-footer">
-          <a id="preview-link" class="preview-link" href="/preview/" target="_blank" rel="noopener" hidden>Open preview ↗</a>
+          <a id="preview-link" class="preview-link" href="/preview/" target="_blank" rel="noopener" hidden>Live site ↗</a>
+          <div id="user-panel" class="user-panel" hidden>
+            <small id="user-email" class="muted"></small>
+            <div class="user-actions">
+              <button id="add-passkey-btn" class="btn-ghost" type="button">Add Passkey</button>
+              <button id="logout-btn" class="btn-ghost" type="button">Sign out</button>
+            </div>
+          </div>
         </div>
       </aside>
       <main class="workspace">
         <header class="topbar">
           <div>
-            <h1 id="entry-title">Loading…</h1>
+            <div class="title-row">
+              <h1 id="entry-title">Loading…</h1>
+              <span id="entry-badge" class="badge" hidden></span>
+            </div>
             <p id="entry-meta" class="muted"></p>
           </div>
           <div class="topbar-actions">
             <div id="locale-tabs" class="locale-tabs"></div>
-            <button id="save-btn" class="btn-primary" type="button" disabled>Save &amp; Build</button>
+            <button id="discard-draft-btn" class="btn-ghost btn-danger" type="button" hidden>Discard</button>
+            <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
+            <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview Draft</button>
+            <button id="save-btn" class="btn-primary" type="button" disabled>Publish</button>
           </div>
         </header>
         <div id="status-banner" class="status-banner" hidden></div>

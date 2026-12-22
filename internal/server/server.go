@@ -1,4 +1,4 @@
-// Package server exposes the HTTP API, embedded admin UI, and optional preview handler.
+// Package server exposes the HTTP API, embedded admin UI, and optional preview handlers.
 package server
 
 import (
@@ -12,40 +12,83 @@ import (
 	"os"
 	"strings"
 
+	"github.com/go-webauthn/webauthn/protocol"
+
+	"github.com/udone-dev/cms/internal/auth"
 	"github.com/udone-dev/cms/internal/schema"
 	"github.com/udone-dev/cms/internal/store"
 	"github.com/udone-dev/cms/internal/ui"
 )
 
-const maxMediaBytes = 10 << 20 // 10 MiB
+const (
+	maxMediaBytes     = 10 << 20 // 10 MiB
+	sessionCookieName = "udone_cms_session"
+	csrfHeaderName    = "X-Requested-With"
+	csrfHeaderValue   = "udone-cms"
+)
 
 type contentStore interface {
 	ListEntries(ctx context.Context, collectionName string) ([]store.EntrySummary, error)
 	GetEntry(ctx context.Context, collectionName, slug string) (*store.Entry, error)
 	SaveEntry(ctx context.Context, collectionName, slug string, locales map[string]map[string]any, create bool) (*store.SaveResult, error)
 	SaveMedia(ctx context.Context, filename string, data []byte) (string, error)
+	PreviewDraft(ctx context.Context, collectionName, slug string, locales map[string]map[string]any) (store.BuildResult, error)
 }
 
-var _ contentStore = (*store.LocalGitStore)(nil)
+type draftStore interface {
+	GetDraft(ctx context.Context, collection, slug string) (*store.Draft, error)
+	SaveDraft(ctx context.Context, collection, slug string, locales map[string]map[string]any, updatedBy string) (*store.Draft, error)
+	DeleteDraft(ctx context.Context, collection, slug string) error
+	ListDraftSlugs(ctx context.Context, collection string) (map[string]bool, error)
+}
+
+type authService interface {
+	EnsureUser(ctx context.Context, email, role string) (*auth.User, error)
+	RequestMagicLink(ctx context.Context, email string) error
+	VerifyMagicLink(ctx context.Context, rawToken string) (string, *auth.User, error)
+	AuthenticateSession(ctx context.Context, rawToken string) (*auth.User, error)
+	RevokeSession(ctx context.Context, rawToken string) error
+	PasskeyCount(ctx context.Context, userID string) (int, error)
+	BeginPasskeyRegistration(ctx context.Context, user *auth.User) (string, *protocol.CredentialCreation, error)
+	FinishPasskeyRegistration(ctx context.Context, user *auth.User, challengeID, name string, r *http.Request) error
+	BeginPasskeyLogin(ctx context.Context, email string) (string, *protocol.CredentialAssertion, error)
+	FinishPasskeyLogin(ctx context.Context, challengeID string, r *http.Request) (string, *auth.User, error)
+}
+
+var (
+	_ contentStore = (*store.LocalGitStore)(nil)
+	_ draftStore   = (*store.DraftStore)(nil)
+	_ authService  = (*auth.Service)(nil)
+)
 
 // Config configures the HTTP server handler.
 type Config struct {
-	SiteID  string
-	Schema  *schema.Schema
-	Store   contentStore
-	DistDir string
-	Logger  *slog.Logger
+	SiteID       string
+	Schema       *schema.Schema
+	Store        contentStore
+	Drafts       draftStore
+	Auth         authService
+	DistDir      string
+	DraftDistDir string
+	SecureCookie bool
+	Logger       *slog.Logger
 }
+
+type ctxKeyUser struct{}
 
 type handler struct {
-	siteID  string
-	schema  *schema.Schema
-	store   contentStore
-	preview bool
-	logger  *slog.Logger
+	siteID       string
+	schema       *schema.Schema
+	store        contentStore
+	drafts       draftStore
+	auth         authService
+	preview      bool
+	draftPreview bool
+	secureCookie bool
+	logger       *slog.Logger
 }
 
-// New builds the HTTP handler serving the CMS API, embedded admin UI, and optional /preview/.
+// New builds the HTTP handler serving the CMS API, embedded admin UI, and optional preview handlers.
 func New(cfg Config) (http.Handler, error) {
 	if cfg.Schema == nil {
 		return nil, fmt.Errorf("server: schema must not be nil")
@@ -68,21 +111,42 @@ func New(cfg Config) (http.Handler, error) {
 	}
 
 	h := &handler{
-		siteID:  siteID,
-		schema:  cfg.Schema,
-		store:   cfg.Store,
-		preview: cfg.DistDir != "",
-		logger:  logger,
+		siteID:       siteID,
+		schema:       cfg.Schema,
+		store:        cfg.Store,
+		drafts:       cfg.Drafts,
+		auth:         cfg.Auth,
+		preview:      cfg.DistDir != "",
+		draftPreview: cfg.DraftDistDir != "",
+		secureCookie: cfg.SecureCookie,
+		logger:       logger,
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", h.handleHealth)
-	mux.HandleFunc("GET /api/schema", h.handleSchema)
-	mux.HandleFunc("GET /api/collections/{collection}/entries", h.handleListEntries)
-	mux.HandleFunc("POST /api/collections/{collection}/entries", h.handleCreateEntry)
-	mux.HandleFunc("GET /api/collections/{collection}/entries/{slug}", h.handleGetEntry)
-	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}", h.handleUpdateEntry)
-	mux.HandleFunc("POST /api/media", h.handleUploadMedia)
+
+	// Auth routes
+	mux.HandleFunc("GET /api/auth/me", h.handleAuthMe)
+	mux.HandleFunc("POST /api/auth/magic-link", h.requireCSRF(h.handleMagicLinkRequest))
+	mux.HandleFunc("GET /api/auth/verify", h.handleMagicLinkVerify)
+	mux.HandleFunc("POST /api/auth/logout", h.requireCSRF(h.handleLogout))
+	mux.HandleFunc("POST /api/auth/users", h.requireCSRF(h.requireAdmin(h.handleInviteUser)))
+	mux.HandleFunc("POST /api/auth/passkey/register/begin", h.requireCSRF(h.requireAuth(h.handlePasskeyRegisterBegin)))
+	mux.HandleFunc("POST /api/auth/passkey/register/finish", h.requireCSRF(h.requireAuth(h.handlePasskeyRegisterFinish)))
+	mux.HandleFunc("POST /api/auth/passkey/login/begin", h.requireCSRF(h.handlePasskeyLoginBegin))
+	mux.HandleFunc("POST /api/auth/passkey/login/finish", h.requireCSRF(h.handlePasskeyLoginFinish))
+
+	// CMS content routes (protected when Auth != nil)
+	mux.HandleFunc("GET /api/schema", h.requireAuth(h.handleSchema))
+	mux.HandleFunc("GET /api/collections/{collection}/entries", h.requireAuth(h.handleListEntries))
+	mux.HandleFunc("POST /api/collections/{collection}/entries", h.requireCSRF(h.requireAuth(h.handleCreateEntry)))
+	mux.HandleFunc("GET /api/collections/{collection}/entries/{slug}", h.requireAuth(h.handleGetEntry))
+	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}", h.requireCSRF(h.requireAuth(h.handleUpdateEntry)))
+	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleSaveDraft)))
+	mux.HandleFunc("DELETE /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleDeleteDraft)))
+	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/preview", h.requireCSRF(h.requireAuth(h.handlePreviewDraft)))
+	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/publish", h.requireCSRF(h.requireAuth(h.handlePublishEntry)))
+	mux.HandleFunc("POST /api/media", h.requireCSRF(h.requireAuth(h.handleUploadMedia)))
 
 	if cfg.DistDir != "" {
 		previewFS := http.FileServerFS(os.DirFS(cfg.DistDir))
@@ -91,17 +155,266 @@ func New(cfg Config) (http.Handler, error) {
 			http.Redirect(w, r, "/preview/", http.StatusMovedPermanently)
 		})
 	}
+	if cfg.DraftDistDir != "" {
+		draftFS := http.StripPrefix("/draft-preview/", http.FileServerFS(os.DirFS(cfg.DraftDistDir)))
+		mux.HandleFunc("/draft-preview/", h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+			draftFS.ServeHTTP(w, r)
+		}))
+		mux.HandleFunc("GET /draft-preview", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/draft-preview/", http.StatusMovedPermanently)
+		})
+	}
 
 	mux.Handle("/", http.FileServerFS(uiFS))
 	return mux, nil
 }
 
+func (h *handler) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.auth != nil && r.Header.Get(csrfHeaderName) != csrfHeaderValue {
+			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing csrf header"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.auth == nil {
+			next(w, r)
+			return
+		}
+		u, err := h.currentUser(r)
+		if err != nil {
+			h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		ctx := context.WithValue(r.Context(), ctxKeyUser{}, u)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func (h *handler) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if h.auth != nil {
+			u := userFromContext(r.Context())
+			if u == nil || u.Role != "admin" {
+				h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin role required"})
+				return
+			}
+		}
+		next(w, r)
+	})
+}
+
+func (h *handler) currentUser(r *http.Request) (*auth.User, error) {
+	if h.auth == nil {
+		return nil, auth.ErrUnauthorized
+	}
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return nil, auth.ErrUnauthorized
+	}
+	return h.auth.AuthenticateSession(r.Context(), c.Value)
+}
+
+func userFromContext(ctx context.Context) *auth.User {
+	u, _ := ctx.Value(ctxKeyUser{}).(*auth.User)
+	return u
+}
+
+func (h *handler) setSessionCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   h.secureCookie,
+		MaxAge:   7 * 24 * 3600,
+	})
+}
+
+func (h *handler) clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   h.secureCookie,
+		MaxAge:   -1,
+	})
+}
+
 func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	h.writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"siteId":  h.siteID,
-		"preview": h.preview,
+		"ok":           true,
+		"siteId":       h.siteID,
+		"preview":      h.preview,
+		"draftPreview": h.draftPreview,
+		"drafts":       h.drafts != nil,
+		"auth":         h.auth != nil,
 	})
+}
+
+func (h *handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusOK, map[string]any{"authEnabled": false})
+		return
+	}
+	u, err := h.currentUser(r)
+	if err != nil {
+		h.writeJSON(w, http.StatusOK, map[string]any{"authEnabled": true, "user": nil, "passkeyCount": 0})
+		return
+	}
+	count, countErr := h.auth.PasskeyCount(r.Context(), u.ID)
+	if countErr != nil {
+		h.logger.Warn("count passkeys failed", "err", countErr)
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"authEnabled":  true,
+		"user":         u,
+		"passkeyCount": count,
+	})
+}
+
+func (h *handler) handleMagicLinkRequest(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
+		return
+	}
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := h.auth.RequestMagicLink(r.Context(), body.Email); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (h *handler) handleMagicLinkVerify(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	token := r.URL.Query().Get("token")
+	sess, _, err := h.auth.VerifyMagicLink(r.Context(), token)
+	if err != nil {
+		http.Redirect(w, r, "/?authError=invalid_token", http.StatusFound)
+		return
+	}
+	h.setSessionCookie(w, sess)
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (h *handler) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if h.auth != nil {
+		if c, err := r.Cookie(sessionCookieName); err == nil && c.Value != "" {
+			if revErr := h.auth.RevokeSession(r.Context(), c.Value); revErr != nil {
+				h.logger.Warn("revoke session failed", "err", revErr)
+			}
+		}
+	}
+	h.clearSessionCookie(w)
+	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (h *handler) handleInviteUser(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
+		return
+	}
+	var body struct {
+		Email string `json:"email"`
+		Role  string `json:"role"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	u, err := h.auth.EnsureUser(r.Context(), body.Email, body.Role)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusCreated, u)
+}
+
+func (h *handler) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
+		return
+	}
+	u := userFromContext(r.Context())
+	challengeID, options, err := h.auth.BeginPasskeyRegistration(r.Context(), u)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"challengeId": challengeID,
+		"options":     options,
+	})
+}
+
+func (h *handler) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
+		return
+	}
+	u := userFromContext(r.Context())
+	challengeID := r.URL.Query().Get("challengeId")
+	name := r.URL.Query().Get("name")
+	if err := h.auth.FinishPasskeyRegistration(r.Context(), u, challengeID, name, r); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (h *handler) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
+		return
+	}
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	challengeID, options, err := h.auth.BeginPasskeyLogin(r.Context(), body.Email)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"challengeId": challengeID,
+		"options":     options,
+	})
+}
+
+func (h *handler) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
+		return
+	}
+	challengeID := r.URL.Query().Get("challengeId")
+	sess, u, err := h.auth.FinishPasskeyLogin(r.Context(), challengeID, r)
+	if err != nil {
+		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		return
+	}
+	h.setSessionCookie(w, sess)
+	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
 }
 
 func (h *handler) handleSchema(w http.ResponseWriter, _ *http.Request) {
@@ -115,6 +428,16 @@ func (h *handler) handleListEntries(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
+	if h.drafts != nil {
+		slugs, draftErr := h.drafts.ListDraftSlugs(r.Context(), col)
+		if draftErr != nil {
+			h.logger.Warn("list draft slugs failed", "err", draftErr)
+		} else {
+			for i := range entries {
+				entries[i].HasDraft = slugs[entries[i].Slug]
+			}
+		}
+	}
 	h.writeJSON(w, http.StatusOK, entries)
 }
 
@@ -126,7 +449,22 @@ func (h *handler) handleGetEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	h.writeJSON(w, http.StatusOK, entry)
+	resp := map[string]any{
+		"collection": entry.Collection,
+		"slug":       entry.Slug,
+		"locales":    entry.Locales,
+		"hasDraft":   false,
+	}
+	if h.drafts != nil {
+		draft, dErr := h.drafts.GetDraft(r.Context(), col, slug)
+		if dErr == nil {
+			resp["hasDraft"] = true
+			resp["draft"] = draft
+		} else if !errors.Is(dErr, store.ErrNotFound) {
+			h.logger.Warn("get draft failed", "err", dErr)
+		}
+	}
+	h.writeJSON(w, http.StatusOK, resp)
 }
 
 type savePayload struct {
@@ -161,6 +499,107 @@ func (h *handler) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.writeError(w, err)
 		return
+	}
+	if h.drafts != nil {
+		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
+			h.logger.Warn("delete draft after update failed", "err", delErr)
+		}
+	}
+	h.writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
+	if h.drafts == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "draft storage is not enabled"})
+		return
+	}
+	col := r.PathValue("collection")
+	slug := r.PathValue("slug")
+	var payload savePayload
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		return
+	}
+	updatedBy := "local"
+	if u := userFromContext(r.Context()); u != nil {
+		updatedBy = u.Email
+	}
+	draft, err := h.drafts.SaveDraft(r.Context(), col, slug, payload.Locales, updatedBy)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, draft)
+}
+
+func (h *handler) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
+	if h.drafts == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "draft storage is not enabled"})
+		return
+	}
+	col := r.PathValue("collection")
+	slug := r.PathValue("slug")
+	if err := h.drafts.DeleteDraft(r.Context(), col, slug); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
+	col := r.PathValue("collection")
+	slug := r.PathValue("slug")
+	var payload savePayload
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil && !errors.Is(err, io.EOF) {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		return
+	}
+	locales := payload.Locales
+	if len(locales) == 0 && h.drafts != nil {
+		draft, err := h.drafts.GetDraft(r.Context(), col, slug)
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		locales = draft.Locales
+	}
+	build, err := h.store.PreviewDraft(r.Context(), col, slug, locales)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{
+		"build":      build,
+		"previewUrl": "/draft-preview/",
+	})
+}
+
+func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
+	col := r.PathValue("collection")
+	slug := r.PathValue("slug")
+	var payload savePayload
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil && !errors.Is(err, io.EOF) {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+		return
+	}
+	locales := payload.Locales
+	if len(locales) == 0 && h.drafts != nil {
+		draft, err := h.drafts.GetDraft(r.Context(), col, slug)
+		if err != nil {
+			h.writeError(w, err)
+			return
+		}
+		locales = draft.Locales
+	}
+	res, err := h.store.SaveEntry(r.Context(), col, slug, locales, false)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if h.drafts != nil {
+		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
+			h.logger.Warn("delete draft after publish failed", "err", delErr)
+		}
 	}
 	h.writeJSON(w, http.StatusOK, res)
 }
@@ -197,12 +636,18 @@ func (h *handler) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) writeError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, auth.ErrUnauthorized):
+		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+	case errors.Is(err, auth.ErrForbidden):
+		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+	case errors.Is(err, auth.ErrRateLimited):
+		h.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, store.ErrInvalidSlug):
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotFound):
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotAllowed):
 		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
-	case errors.Is(err, store.ErrInvalidSlug):
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	default:
 		h.logger.Error("request failed", "err", err)
 		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
