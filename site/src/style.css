@@ -47,7 +47,8 @@ pre { margin: 0; padding: 1rem 1.2rem; overflow-x: auto; background: var(--code-
 
 /* ---------- Header and footer ---------- */
 .site-header { display: flex; align-items: center; justify-content: space-between; padding-block: 1rem; }
-.brand { display: inline-flex; align-items: center; gap: 0.6rem; font-size: 1.15rem; font-weight: 650; text-decoration: none; }
+.brand { display: inline-flex; align-items: center; gap: 0.45rem; font-size: 1.5rem; font-weight: 600; line-height: 1; text-decoration: none; }
+.brand img { width: auto; height: 2.75rem; }
 .site-header nav { display: flex; gap: 1.5rem; }
 .site-header nav a { text-decoration: none; }
 .site-header nav a:hover { text-decoration: underline; text-decoration-color: var(--dashi); text-decoration-thickness: 2px; }
