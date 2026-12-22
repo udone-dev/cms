@@ -66,6 +66,8 @@ Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated dr
 - `internal/ui` — Zero-dependency static admin UI embedded into the binary via `go:embed`.
 - `cmd/udone-cms` — CLI entrypoint with graceful shutdown.
 
+See [docs/design-system.md](./docs/design-system.md) for the admin UI stylesheet architecture (`@layer` + `:root` design tokens, no Tailwind).
+
 ## Roadmap
 
 - **Milestone 1 (done):** `config.yml` compat subset → `Schema IR`, `LocalGitStore` + auto-commit + build hook, embedded Admin UI, `/preview/`.
