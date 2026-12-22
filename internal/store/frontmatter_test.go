@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/udone-dev/cms/internal/schema"
 )
 
 func TestParseDocument(t *testing.T) {
@@ -72,4 +74,75 @@ func TestFormatDocument_FieldOrderAndRoundTrip(t *testing.T) {
 	assert.Equal(t, "FOALK", parsed["title"])
 	assert.Equal(t, "tail", parsed["extra"])
 	assert.Equal(t, "Representative bio.", body)
+}
+
+func TestFormatDocumentForSchema_NestedKeyOrder(t *testing.T) {
+	schemaFields := []schema.Field{
+		{
+			Name:   "businesses",
+			Widget: "list",
+			Fields: []schema.Field{
+				{Name: "name", Widget: "string"},
+				{Name: "summary", Widget: "text"},
+				{Name: "who", Widget: "string"},
+				{Name: "next", Widget: "string"},
+				{Name: "url", Widget: "string"},
+				{Name: "linkLabel", Widget: "string"},
+			},
+		},
+		{
+			Name:   "contact",
+			Widget: "object",
+			Fields: []schema.Field{
+				{Name: "lead", Widget: "text"},
+				{Name: "email", Widget: "string"},
+				{Name: "formUrl", Widget: "string"},
+				{Name: "formLabel", Widget: "string"},
+			},
+		},
+	}
+	fields := map[string]any{
+		"businesses": []any{
+			map[string]any{
+				"linkLabel": "More",
+				"url":       "https://example.com",
+				"next":      "Call",
+				"who":       "Teams",
+				"summary":   "We build",
+				"name":      "Dev",
+				"extra":     "tail",
+			},
+		},
+		"contact": map[string]any{
+			"formLabel": "Form",
+			"formUrl":   "https://form.example.com",
+			"email":     "info@foalk.co.jp",
+			"lead":      "Reach out",
+		},
+	}
+
+	out, err := FormatDocumentForSchema(fields, schemaFields, "")
+	require.NoError(t, err)
+
+	want := "---\n" +
+		"businesses:\n" +
+		"  - name: Dev\n" +
+		"    summary: We build\n" +
+		"    who: Teams\n" +
+		"    next: Call\n" +
+		"    url: https://example.com\n" +
+		"    linkLabel: More\n" +
+		"    extra: tail\n" +
+		"contact:\n" +
+		"  lead: Reach out\n" +
+		"  email: info@foalk.co.jp\n" +
+		"  formUrl: https://form.example.com\n" +
+		"  formLabel: Form\n" +
+		"---\n"
+	assert.Equal(t, want, string(out))
+
+	parsed, body, err := ParseDocument(out)
+	require.NoError(t, err)
+	assert.Empty(t, body)
+	assert.Len(t, parsed["businesses"], 1)
 }

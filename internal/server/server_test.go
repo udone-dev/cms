@@ -127,6 +127,9 @@ func TestNew_ContentEndpoints(t *testing.T) {
 			require.NoError(t, err)
 
 			req := httptest.NewRequest(tt.method, tt.target, bytes.NewBufferString(tt.body))
+			if tt.method != http.MethodGet && tt.method != http.MethodHead {
+				req.Header.Set(csrfHeaderName, csrfHeaderValue)
+			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 
@@ -241,6 +244,7 @@ func TestNew_UploadMedia(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/media", &buf)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set(csrfHeaderName, csrfHeaderValue)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
@@ -273,6 +277,7 @@ func TestNew_PublishSingleLocalePreservesOtherDraft(t *testing.T) {
 		"/api/collections/company/entries/index/publish",
 		bytes.NewBufferString(`{"locales":{"ja":{"title":"JA Published"}}}`),
 	)
+	req.Header.Set(csrfHeaderName, csrfHeaderValue)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 
@@ -280,4 +285,83 @@ func TestNew_PublishSingleLocalePreservesOtherDraft(t *testing.T) {
 	require.NotNil(t, ds.draft)
 	assert.NotContains(t, ds.draft.Locales, "ja")
 	assert.Equal(t, "EN Draft", ds.draft.Locales["en"]["title"])
+}
+
+func TestNew_CSRFAndOriginWithoutAuth(t *testing.T) {
+	tests := map[string]struct {
+		host       string
+		origin     string
+		csrf       string
+		wantStatus int
+		wantSubstr string
+	}{
+		"missing csrf header returns 403": {
+			host:       "127.0.0.1:4199",
+			wantStatus: http.StatusForbidden,
+			wantSubstr: "missing csrf header",
+		},
+		"cross-origin request returns 403": {
+			host:       "127.0.0.1:4199",
+			origin:     "https://evil.example",
+			csrf:       csrfHeaderValue,
+			wantStatus: http.StatusForbidden,
+			wantSubstr: "forbidden origin",
+		},
+		"null origin returns 403": {
+			host:       "127.0.0.1:4199",
+			origin:     "null",
+			csrf:       csrfHeaderValue,
+			wantStatus: http.StatusForbidden,
+			wantSubstr: "forbidden origin",
+		},
+		"mismatched host returns 403": {
+			host:       "evil.example:4199",
+			csrf:       csrfHeaderValue,
+			wantStatus: http.StatusForbidden,
+			wantSubstr: "forbidden host",
+		},
+		"same origin loopback ip succeeds": {
+			host:       "127.0.0.1:4199",
+			origin:     "http://127.0.0.1:4199",
+			csrf:       csrfHeaderValue,
+			wantStatus: http.StatusOK,
+			wantSubstr: `"ok"`,
+		},
+		"equivalent localhost origin succeeds": {
+			host:       "localhost:4199",
+			origin:     "http://localhost:4199",
+			csrf:       csrfHeaderValue,
+			wantStatus: http.StatusOK,
+			wantSubstr: `"ok"`,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h, err := New(Config{
+				Schema:        testServerSchema(),
+				Store:         &fakeStore{saveResult: &store.SaveResult{Commit: "ok"}},
+				AllowedOrigin: "http://127.0.0.1:4199",
+			})
+			require.NoError(t, err)
+
+			req := httptest.NewRequest(
+				http.MethodPost,
+				"/api/collections/company/entries/index/publish",
+				bytes.NewBufferString(`{"locales":{"ja":{"title":"FOALK"}}}`),
+			)
+			req.Host = tt.host
+			if tt.origin != "" {
+				req.Header.Set("Origin", tt.origin)
+			}
+			if tt.csrf != "" {
+				req.Header.Set(csrfHeaderName, tt.csrf)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
+			assert.Contains(t, rec.Body.String(), tt.wantSubstr)
+		})
+	}
 }

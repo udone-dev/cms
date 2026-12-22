@@ -353,3 +353,45 @@ func TestLocalGitStore_SaveMedia(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalGitStore_SaveEntry_BuildFailureSkipsCommitAndRestoresFiles(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	dir := testGitRepo(t)
+	seedCompanyEntry(t, dir)
+	require.NoError(t, exec.CommandContext(ctx, "git", "-C", dir, "add", "--", "src/content/company/ja/index.md").Run())
+	require.NoError(t, exec.CommandContext(ctx, "git", "-C", dir, "commit", "-m", "seed").Run())
+
+	jaPath := filepath.Join(dir, "src/content/company/ja/index.md")
+	beforeBytes, err := os.ReadFile(jaPath)
+	require.NoError(t, err)
+	beforeCount, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-list", "--count", "HEAD").Output()
+	require.NoError(t, err)
+
+	s, err := NewLocalGitStore(Options{
+		RootDir:    dir,
+		Schema:     testSchema(),
+		AutoCommit: true,
+		BuildCmd:   "exit 1",
+	})
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, s.Close()) }()
+
+	res, err := s.SaveEntry(ctx, "company", "index", map[string]map[string]any{
+		"ja": {"title": "Broken Update", "body": "Should roll back."},
+	}, false)
+	require.NoError(t, err)
+	assert.True(t, res.Build.Ran)
+	assert.False(t, res.Build.OK)
+	assert.Empty(t, res.Commit)
+	assert.False(t, res.Pushed)
+
+	afterCount, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-list", "--count", "HEAD").Output()
+	require.NoError(t, err)
+	assert.Equal(t, string(beforeCount), string(afterCount))
+
+	afterBytes, err := os.ReadFile(jaPath)
+	require.NoError(t, err)
+	assert.Equal(t, string(beforeBytes), string(afterBytes))
+}

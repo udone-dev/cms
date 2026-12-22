@@ -1861,6 +1861,17 @@ async function publishCurrent(): Promise<void> {
         },
       );
 
+    const buildFailed = Boolean(res.build?.ran && !res.build.ok);
+    if (buildFailed) {
+      const duration = res.build?.durationMs ?? 0;
+      const output = res.build?.output ?? "";
+      showStatus(
+        `Build FAILED (${duration}ms) — changes were not committed and files were restored.\n${output}`,
+        "err",
+      );
+      return;
+    }
+
     state.isNew = false;
     clearDirty();
     state.draftLocales = state.draftLocales.filter((loc) => loc !== state.activeLocale);

@@ -308,12 +308,7 @@ func (s *LocalGitStore) SaveEntry(
 	for _, loc := range s.collectionLocales(col) {
 		allowed[loc] = struct{}{}
 	}
-	fieldOrder := make([]string, 0, len(col.Fields))
-	for _, f := range col.Fields {
-		fieldOrder = append(fieldOrder, f.Name)
-	}
 
-	relPaths := make([]string, 0, len(locales))
 	sortedLocales := make([]string, 0, len(locales))
 	for loc := range locales {
 		if _, valid := allowed[loc]; !valid {
@@ -323,26 +318,61 @@ func (s *LocalGitStore) SaveEntry(
 	}
 	sort.Strings(sortedLocales)
 
+	// Validate and format every locale before touching disk.
+	type preparedWrite struct {
+		relPath string
+		content []byte
+	}
+	writes := make([]preparedWrite, 0, len(sortedLocales))
+	relPaths := make([]string, 0, len(sortedLocales))
 	for _, loc := range sortedLocales {
 		data := locales[loc]
 		if err := schema.ValidateEntry(col, data); err != nil {
 			return nil, err
 		}
 		body, _ := data["body"].(string)
-		formatted, err := FormatDocument(data, fieldOrder, body)
+		formatted, err := FormatDocumentForSchema(data, col.Fields, body)
 		if err != nil {
 			return nil, fmt.Errorf("format %s/%s (%s): %w", collectionName, slug, loc, err)
 		}
-
 		relPath := s.entryRelPath(col, loc, slug)
-		dir := path.Dir(relPath)
+		writes = append(writes, preparedWrite{relPath: relPath, content: formatted})
+		relPaths = append(relPaths, relPath)
+	}
+
+	snaps, err := s.snapshotFiles(relPaths)
+	if err != nil {
+		return nil, err
+	}
+	for _, w := range writes {
+		dir := path.Dir(w.relPath)
 		if err := s.root.MkdirAll(dir, 0o755); err != nil {
 			return nil, fmt.Errorf("create dir %q: %w", dir, err)
 		}
-		if err := s.root.WriteFile(relPath, formatted, 0o644); err != nil {
-			return nil, fmt.Errorf("write %q: %w", relPath, err)
+		if err := s.root.WriteFile(w.relPath, w.content, 0o644); err != nil {
+			return nil, fmt.Errorf("write %q: %w", w.relPath, err)
 		}
-		relPaths = append(relPaths, relPath)
+	}
+
+	build := s.runBuildIn(ctx, s.rootDir)
+	if build.Ran && !build.OK {
+		if rErr := s.restoreSnapshots(snaps); rErr != nil {
+			s.logger.Warn("rollback files after build failure failed", "err", rErr)
+		}
+		s.logger.Info("entry save aborted: build failed",
+			"site_id", s.siteID,
+			"collection", collectionName,
+			"slug", slug,
+			"build_ok", false,
+		)
+		return &SaveResult{
+			Entry: Entry{
+				Collection: collectionName,
+				Slug:       slug,
+				Locales:    locales,
+			},
+			Build: build,
+		}, nil
 	}
 
 	commitSHA := ""
@@ -366,7 +396,6 @@ func (s *LocalGitStore) SaveEntry(
 		}
 	}
 
-	build := s.runBuildIn(ctx, s.rootDir)
 	s.logger.Info("entry saved",
 		"site_id", s.siteID,
 		"collection", collectionName,
@@ -411,8 +440,15 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 	defer s.mu.Unlock()
 
 	var removed []string
+	var candidates []string
 	for _, loc := range s.collectionLocales(col) {
-		relPath := s.entryRelPath(col, loc, slug)
+		candidates = append(candidates, s.entryRelPath(col, loc, slug))
+	}
+	snaps, err := s.snapshotFiles(candidates)
+	if err != nil {
+		return nil, err
+	}
+	for _, relPath := range candidates {
 		if err := s.root.Remove(relPath); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -423,6 +459,23 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 	}
 	if len(removed) == 0 {
 		return nil, fmt.Errorf("%w: %s/%s", ErrNotFound, collectionName, slug)
+	}
+
+	build := s.runBuildIn(ctx, s.rootDir)
+	if build.Ran && !build.OK {
+		if rErr := s.restoreSnapshots(snaps); rErr != nil {
+			s.logger.Warn("rollback files after delete build failure failed", "err", rErr)
+		}
+		s.logger.Info("entry delete aborted: build failed",
+			"site_id", s.siteID,
+			"collection", collectionName,
+			"slug", slug,
+			"build_ok", false,
+		)
+		return &SaveResult{
+			Entry: Entry{Collection: collectionName, Slug: slug},
+			Build: build,
+		}, nil
 	}
 
 	commitSHA := ""
@@ -446,7 +499,6 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 		}
 	}
 
-	build := s.runBuildIn(ctx, s.rootDir)
 	s.logger.Info("entry deleted",
 		"site_id", s.siteID,
 		"collection", collectionName,
@@ -538,6 +590,44 @@ func (s *LocalGitStore) hasGitDir() bool {
 	return err == nil
 }
 
+type fileSnapshot struct {
+	relPath string
+	existed bool
+	data    []byte
+}
+
+func (s *LocalGitStore) snapshotFiles(relPaths []string) ([]fileSnapshot, error) {
+	snaps := make([]fileSnapshot, 0, len(relPaths))
+	for _, relPath := range relPaths {
+		data, err := s.root.ReadFile(relPath)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				snaps = append(snaps, fileSnapshot{relPath: relPath, existed: false})
+				continue
+			}
+			return nil, fmt.Errorf("snapshot %q: %w", relPath, err)
+		}
+		snaps = append(snaps, fileSnapshot{relPath: relPath, existed: true, data: data})
+	}
+	return snaps, nil
+}
+
+func (s *LocalGitStore) restoreSnapshots(snaps []fileSnapshot) error {
+	var joined error
+	for _, snap := range snaps {
+		if snap.existed {
+			if err := s.root.WriteFile(snap.relPath, snap.data, 0o644); err != nil {
+				joined = errors.Join(joined, fmt.Errorf("restore %q: %w", snap.relPath, err))
+			}
+			continue
+		}
+		if err := s.root.Remove(snap.relPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			joined = errors.Join(joined, fmt.Errorf("remove rolled-back %q: %w", snap.relPath, err))
+		}
+	}
+	return joined
+}
+
 func (s *LocalGitStore) gitCommit(ctx context.Context, relPaths []string, message string) (string, error) {
 	addArgs := append([]string{"add", "--"}, relPaths...)
 	if out, err := s.execGit(ctx, addArgs...); err != nil {
@@ -618,16 +708,12 @@ func (s *LocalGitStore) PreviewDraft(
 		return BuildResult{}, fmt.Errorf("store: copy site to temp dir: %w", err)
 	}
 
-	fieldOrder := make([]string, 0, len(col.Fields))
-	for _, f := range col.Fields {
-		fieldOrder = append(fieldOrder, f.Name)
-	}
 	for loc, data := range locales {
 		if err := schema.ValidateEntry(col, data); err != nil {
 			return BuildResult{}, err
 		}
 		body, _ := data["body"].(string)
-		formatted, err := FormatDocument(data, fieldOrder, body)
+		formatted, err := FormatDocumentForSchema(data, col.Fields, body)
 		if err != nil {
 			return BuildResult{}, fmt.Errorf("format draft %s/%s (%s): %w", collectionName, slug, loc, err)
 		}

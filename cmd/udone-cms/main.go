@@ -308,6 +308,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		DistDir:         distDir,
 		DraftDistDir:    draftPreviewDir,
 		PreviewURL:      previewURL,
+		AllowedOrigin:   originURL,
 		DraftPreviewURL: draftPreviewURL,
 		SecureCookie:    secureCookie,
 		Logger:          logger,

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"sort"
@@ -76,6 +78,7 @@ type Config struct {
 	DraftDistDir    string
 	PreviewURL      string
 	DraftPreviewURL string
+	AllowedOrigin   string
 	SecureCookie    bool
 	Logger          *slog.Logger
 }
@@ -92,6 +95,7 @@ type handler struct {
 	draftPreview    bool
 	previewURL      string
 	draftPreviewURL string
+	allowedOrigin   string
 	secureCookie    bool
 	logger          *slog.Logger
 }
@@ -137,6 +141,7 @@ func New(cfg Config) (http.Handler, error) {
 		draftPreview:    draftPreviewURL != "",
 		previewURL:      previewURL,
 		draftPreviewURL: draftPreviewURL,
+		allowedOrigin:   strings.TrimSpace(cfg.AllowedOrigin),
 		secureCookie:    cfg.SecureCookie,
 		logger:          logger,
 	}
@@ -203,12 +208,78 @@ func withStaticMIME(next http.Handler) http.Handler {
 
 func (h *handler) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if h.auth != nil && r.Header.Get(csrfHeaderName) != csrfHeaderValue {
+		if h.allowedOrigin != "" && !hostMatchesOrigin(r.Host, h.allowedOrigin) {
+			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden host"})
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			if !originAllowed(origin, r.Host, h.allowedOrigin) {
+				h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden origin"})
+				return
+			}
+		}
+		if r.Header.Get(csrfHeaderName) != csrfHeaderValue {
 			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing csrf header"})
 			return
 		}
 		next(w, r)
 	}
+}
+
+func isLoopbackHost(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func splitHostPortDefault(rawHost, scheme string) (string, string) {
+	if strings.Contains(rawHost, ":") {
+		if h, p, err := net.SplitHostPort(rawHost); err == nil {
+			return strings.ToLower(h), p
+		}
+	}
+	port := "80"
+	if scheme == "https" {
+		port = "443"
+	}
+	return strings.ToLower(strings.Trim(rawHost, "[]")), port
+}
+
+func hostsEquivalent(hostA, schemeA, hostB, schemeB string) bool {
+	ha, pa := splitHostPortDefault(hostA, schemeA)
+	hb, pb := splitHostPortDefault(hostB, schemeB)
+	if pa != pb {
+		return false
+	}
+	if ha == hb {
+		return true
+	}
+	return isLoopbackHost(ha) && isLoopbackHost(hb)
+}
+
+func hostMatchesOrigin(reqHost, allowedOrigin string) bool {
+	u, err := url.Parse(allowedOrigin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return hostsEquivalent(reqHost, u.Scheme, u.Host, u.Scheme)
+}
+
+func originAllowed(origin, reqHost, allowedOrigin string) bool {
+	if origin == "null" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if hostsEquivalent(u.Host, u.Scheme, reqHost, u.Scheme) {
+		return true
+	}
+	if allowedOrigin != "" {
+		if au, aErr := url.Parse(allowedOrigin); aErr == nil && au.Host != "" {
+			return hostsEquivalent(u.Host, u.Scheme, au.Host, au.Scheme)
+		}
+	}
+	return false
 }
 
 func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -568,7 +639,7 @@ func (h *handler) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if h.drafts != nil {
+	if h.drafts != nil && (!res.Build.Ran || res.Build.OK) {
 		if delErr := h.drafts.DeleteDraftLocales(r.Context(), col, slug, sortedLocaleKeys(payload.Locales)); delErr != nil {
 			h.logger.Warn("delete draft after update failed", "err", delErr)
 		}
@@ -584,7 +655,7 @@ func (h *handler) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if h.drafts != nil {
+	if h.drafts != nil && (!res.Build.Ran || res.Build.OK) {
 		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
 			h.logger.Warn("delete draft after entry delete failed", "err", delErr)
 		}
@@ -688,7 +759,7 @@ func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if h.drafts != nil {
+	if h.drafts != nil && (!res.Build.Ran || res.Build.OK) {
 		if delErr := h.drafts.DeleteDraftLocales(r.Context(), col, slug, sortedLocaleKeys(locales)); delErr != nil {
 			h.logger.Warn("delete draft after publish failed", "err", delErr)
 		}

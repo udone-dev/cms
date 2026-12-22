@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/udone-dev/cms/internal/schema"
 )
 
 // ParseDocument splits a Markdown file into normalized front matter fields and body text.
@@ -76,51 +78,21 @@ func normalizeValue(v any) any {
 // Keys in fieldOrder are emitted first in order; any remaining keys are appended sorted.
 // The "body" key is excluded from front matter.
 func FormatDocument(fields map[string]any, fieldOrder []string, body string) ([]byte, error) {
-	mapping := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-	written := make(map[string]struct{}, len(fields))
-
-	appendKey := func(k string) error {
-		if k == "body" {
-			return nil
-		}
-		val, ok := fields[k]
-		if !ok || val == nil {
-			return nil
-		}
-		if _, dup := written[k]; dup {
-			return nil
-		}
-		written[k] = struct{}{}
-
-		keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}
-		var valNode yaml.Node
-		if err := valNode.Encode(val); err != nil {
-			return fmt.Errorf("encode field %q: %w", k, err)
-		}
-		mapping.Content = append(mapping.Content, keyNode, &valNode)
-		return nil
+	schemaFields := make([]schema.Field, len(fieldOrder))
+	for i, name := range fieldOrder {
+		schemaFields[i] = schema.Field{Name: name}
 	}
+	return FormatDocumentForSchema(fields, schemaFields, body)
+}
 
-	for _, k := range fieldOrder {
-		if err := appendKey(k); err != nil {
-			return nil, err
-		}
-	}
-
-	extras := make([]string, 0)
-	for k := range fields {
-		if k == "body" {
-			continue
-		}
-		if _, done := written[k]; !done {
-			extras = append(extras, k)
-		}
-	}
-	sort.Strings(extras)
-	for _, k := range extras {
-		if err := appendKey(k); err != nil {
-			return nil, err
-		}
+// FormatDocumentForSchema serializes front matter fields and markdown body into a UTF-8 LF
+// document, recursively preserving schemaFields key order inside nested objects and lists.
+// Any remaining keys not listed in schemaFields are appended sorted.
+// The top-level "body" key is excluded from front matter.
+func FormatDocumentForSchema(fields map[string]any, schemaFields []schema.Field, body string) ([]byte, error) {
+	mapping, err := encodeMappingNode(fields, schemaFields, true)
+	if err != nil {
+		return nil, err
 	}
 
 	var buf bytes.Buffer
@@ -143,4 +115,77 @@ func FormatDocument(fields map[string]any, fieldOrder []string, body string) ([]
 		buf.WriteByte('\n')
 	}
 	return buf.Bytes(), nil
+}
+
+func encodeMappingNode(fields map[string]any, schemaFields []schema.Field, skipBody bool) (*yaml.Node, error) {
+	mapping := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	written := make(map[string]struct{}, len(fields))
+
+	appendKey := func(k string, subFields []schema.Field) error {
+		if skipBody && k == "body" {
+			return nil
+		}
+		val, ok := fields[k]
+		if !ok || val == nil {
+			return nil
+		}
+		if _, dup := written[k]; dup {
+			return nil
+		}
+		written[k] = struct{}{}
+
+		keyNode := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}
+		valNode, err := encodeValueNode(val, subFields)
+		if err != nil {
+			return fmt.Errorf("encode field %q: %w", k, err)
+		}
+		mapping.Content = append(mapping.Content, keyNode, valNode)
+		return nil
+	}
+
+	for _, f := range schemaFields {
+		if err := appendKey(f.Name, f.Fields); err != nil {
+			return nil, err
+		}
+	}
+
+	extras := make([]string, 0)
+	for k := range fields {
+		if skipBody && k == "body" {
+			continue
+		}
+		if _, done := written[k]; !done {
+			extras = append(extras, k)
+		}
+	}
+	sort.Strings(extras)
+	for _, k := range extras {
+		if err := appendKey(k, nil); err != nil {
+			return nil, err
+		}
+	}
+	return mapping, nil
+}
+
+func encodeValueNode(val any, subFields []schema.Field) (*yaml.Node, error) {
+	switch x := val.(type) {
+	case map[string]any:
+		return encodeMappingNode(x, subFields, false)
+	case []any:
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: make([]*yaml.Node, 0, len(x))}
+		for _, item := range x {
+			itemNode, err := encodeValueNode(item, subFields)
+			if err != nil {
+				return nil, err
+			}
+			seq.Content = append(seq.Content, itemNode)
+		}
+		return seq, nil
+	default:
+		var node yaml.Node
+		if err := node.Encode(val); err != nil {
+			return nil, err
+		}
+		return &node, nil
+	}
 }
