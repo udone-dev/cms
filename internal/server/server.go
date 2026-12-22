@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"sort"
 	"strings"
 
@@ -184,8 +185,20 @@ func New(cfg Config) (http.Handler, error) {
 		})
 	}
 
-	mux.Handle("/", http.FileServerFS(uiFS))
+	mux.Handle("/", withStaticMIME(http.FileServerFS(uiFS)))
 	return mux, nil
+}
+
+func withStaticMIME(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.ToLower(path.Ext(r.URL.Path)) {
+		case ".js", ".mjs":
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		case ".css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *handler) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
