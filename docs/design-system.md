@@ -30,8 +30,8 @@ In CSS Grid, `1fr` implies `min-width: auto`, which allows wide form content or 
 
 Every grid layout in `app.css` follows three rules:
 
-1. Use `minmax(0, 1fr)` instead of bare `1fr` on grid tracks (`.shell`, `.editor-panes.comparing`, `.md-editor-wrap.md-split`).
-2. Apply `min-width: 0` to grid items and flex children that wrap content or inputs (`.sidebar`, `.workspace`, `.editor-panes`, `.editor-form`, `.reference-pane`, `.field`, `.ref-field`, `.list-item`, `.md-editor-wrap`, `.md-preview`).
+1. Use `minmax(0, 1fr)` instead of bare `1fr` on grid tracks (`.shell`, `.compare-header-row`, `.compare-row`, `.md-editor-wrap.md-split`).
+2. Apply `min-width: 0` to grid items and flex children that wrap content or inputs (`.sidebar`, `.workspace`, `.editor-form`, `.compare-ref-card`, `.field`, `.list-item`, `.md-editor-wrap`, `.md-preview`).
 3. Apply `overflow-wrap: anywhere` to containers rendering user-authored text so long URLs, paths, or CJK/Latin strings never trigger horizontal overflow.
 
 ## Responsive Breakpoints

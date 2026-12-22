@@ -127,8 +127,6 @@ const els = {
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
   saveBtn: requireElement<HTMLButtonElement>("save-btn"),
   statusBanner: requireElement<HTMLElement>("status-banner"),
-  editorPanes: requireElement<HTMLElement>("editor-panes"),
-  referencePane: requireElement<HTMLElement>("reference-pane"),
   form: requireElement<HTMLFormElement>("editor-form"),
 };
 
@@ -639,68 +637,117 @@ function renderLocaleTabs(): void {
   els.compareSelect.value = state.compareLocale ?? "";
 }
 
-function renderReferencePane(): void {
-  const col = state.collection;
-  const refLoc = state.compareLocale;
-  if (col === null || refLoc === null || refLoc === state.activeLocale) {
-    els.referencePane.hidden = true;
-    els.editorPanes.className = "editor-panes";
-    els.workspace.classList.remove("comparing-wide");
-    els.referencePane.replaceChildren();
-    return;
-  }
-  const refDoc = state.data[refLoc] ?? {};
-  els.referencePane.hidden = false;
-  els.editorPanes.className = "editor-panes comparing";
-  els.workspace.classList.add("comparing-wide");
-  els.referencePane.replaceChildren(
-    el("div", { class: "reference-header" }, `Reference (${refLoc.toUpperCase()}) — read-only`),
-    ...col.fields.map((field) => {
-      const val = refDoc[field.name];
-      if (field.widget === "markdown") {
-        const preview = el("div", { class: "md-preview" });
-        preview.innerHTML = renderMarkdownPreview(toStringValue(val));
-        return el(
-          "div",
-          { class: "ref-field" },
-          el("span", { class: "field-label" }, field.label || field.name),
-          preview,
-        );
-      }
-      if (field.widget === "list" && Array.isArray(val)) {
-        const lines = val.map((item, idx) =>
-          isObjectRecord(item)
-            ? renderSummaryTemplate(
-              field.summary,
-              item,
-              toStringValue(item.title) || toStringValue(item.name) || `Item ${idx + 1}`,
-            )
-            : String(item)
-        );
-        return el(
-          "div",
-          { class: "ref-field" },
-          el("span", { class: "field-label" }, field.label || field.name),
-          el("p", { class: "ref-value" }, lines.join("\n") || "—"),
-        );
-      }
-      if (field.widget === "object" && isObjectRecord(val)) {
-        const lines = Object.entries(val).map(([k, v]) => `${k}: ${toStringValue(v)}`);
-        return el(
-          "div",
-          { class: "ref-field" },
-          el("span", { class: "field-label" }, field.label || field.name),
-          el("p", { class: "ref-value" }, lines.join("\n") || "—"),
-        );
-      }
-      return el(
-        "div",
-        { class: "ref-field" },
-        el("span", { class: "field-label" }, field.label || field.name),
-        el("p", { class: "ref-value" }, toStringValue(val) || "—"),
-      );
-    }),
+function renderReferenceFieldCard(
+  field: Field,
+  refDoc: Readonly<Record<string, unknown>>,
+  refLoc: string,
+  onCopy: ((val: unknown) => void) | null,
+): HTMLElement {
+  const val = refDoc[field.name];
+  const hasValue = val !== undefined && val !== null &&
+    (typeof val !== "string" || val.trim() !== "");
+
+  const head = el(
+    "div",
+    { class: "compare-ref-head" },
+    el("span", { class: "field-label" }, field.label || field.name),
+    el(
+      "div",
+      { class: "compare-ref-meta" },
+      el("span", { class: "compare-locale-tag" }, refLoc.toUpperCase()),
+      onCopy !== null && hasValue
+        ? el(
+          "button",
+          {
+            type: "button",
+            class: "btn-ghost compare-copy-btn",
+            title: `Copy ${refLoc.toUpperCase()} value into ${state.activeLocale.toUpperCase()}`,
+            onClick: () => onCopy(val),
+          },
+          "Copy →",
+        )
+        : null,
+    ),
   );
+
+  let body: HTMLElement;
+  if (field.widget === "markdown") {
+    const mdText = toStringValue(val);
+    if (mdText.trim() === "") {
+      body = el("p", { class: "ref-value muted" }, "—");
+    } else {
+      const preview = el("div", { class: "md-preview ref-md-preview" });
+      preview.innerHTML = renderMarkdownPreview(mdText);
+      body = preview;
+    }
+  } else if (field.widget === "list" && Array.isArray(val)) {
+    if (val.length === 0) {
+      body = el("p", { class: "ref-value muted" }, "—");
+    } else {
+      body = el(
+        "div",
+        { class: "ref-list" },
+        ...val.map((item, idx) => {
+          if (!isObjectRecord(item)) {
+            return el("div", { class: "ref-list-item" }, el("p", { class: "ref-value" }, String(item)));
+          }
+          const title = renderSummaryTemplate(
+            field.summary,
+            item,
+            toStringValue(item.title) || toStringValue(item.name) || `Item ${idx + 1}`,
+          );
+          const childFields = field.fields ?? [];
+          const pairs = childFields
+            .map((cf) => ({ label: cf.label || cf.name, value: toStringValue(item[cf.name]) }))
+            .filter((p) => p.value !== "");
+          return el(
+            "div",
+            { class: "ref-list-item" },
+            el("div", { class: "ref-list-title" }, title),
+            pairs.length > 0
+              ? el(
+                "dl",
+                { class: "ref-kv-list" },
+                ...pairs.map((p) =>
+                  el(
+                    "div",
+                    { class: "ref-kv" },
+                    el("dt", { class: "ref-kv-label" }, p.label),
+                    el("dd", { class: "ref-kv-val" }, p.value),
+                  )
+                ),
+              )
+              : null,
+          );
+        }),
+      );
+    }
+  } else if (field.widget === "object" && isObjectRecord(val)) {
+    const childFields = field.fields ?? [];
+    const pairs = childFields.length > 0
+      ? childFields.map((cf) => ({ label: cf.label || cf.name, value: toStringValue(val[cf.name]) }))
+      : Object.entries(val).map(([k, v]) => ({ label: k, value: toStringValue(v) }));
+    const nonEmpty = pairs.filter((p) => p.value !== "");
+    body = nonEmpty.length > 0
+      ? el(
+        "dl",
+        { class: "ref-kv-list" },
+        ...nonEmpty.map((p) =>
+          el(
+            "div",
+            { class: "ref-kv" },
+            el("dt", { class: "ref-kv-label" }, p.label),
+            el("dd", { class: "ref-kv-val" }, p.value),
+          )
+        ),
+      )
+      : el("p", { class: "ref-value muted" }, "—");
+  } else {
+    const text = toStringValue(val);
+    body = el("p", { class: text === "" ? "ref-value muted" : "ref-value" }, text || "—");
+  }
+
+  return el("div", { class: "compare-ref-card" }, head, body);
 }
 
 function updateBadgesAndActions(): void {
@@ -745,9 +792,42 @@ function renderEditor(): void {
   updateBadgesAndActions();
 
   renderLocaleTabs();
-  renderReferencePane();
   state.toggleMarkdownPreview = null;
-  els.form.replaceChildren(...col.fields.map((field) => renderField(field, doc, true)));
+
+  const refLoc = state.compareLocale !== null && state.compareLocale !== state.activeLocale
+    ? state.compareLocale
+    : null;
+  els.workspace.classList.toggle("comparing-wide", refLoc !== null);
+
+  if (refLoc === null) {
+    els.form.replaceChildren(...col.fields.map((field) => renderField(field, doc, true)));
+    return;
+  }
+
+  const refDoc = state.data[refLoc] ?? {};
+  const headerRow = el(
+    "div",
+    { class: "compare-header-row" },
+    el("div", { class: "compare-col-label" }, `Reference · ${refLoc.toUpperCase()} (read-only)`),
+    el("div", { class: "compare-col-label" }, `Editing · ${state.activeLocale.toUpperCase()}`),
+  );
+  const rows = col.fields.map((field) => {
+    const canCopy = field.widget !== "list" && field.widget !== "object";
+    const copyHandler = canCopy
+      ? (val: unknown) => {
+        doc[field.name] = structuredClone(val);
+        markDirty();
+        renderEditor();
+      }
+      : null;
+    return el(
+      "div",
+      { class: "compare-row" },
+      renderReferenceFieldCard(field, refDoc, refLoc, copyHandler),
+      renderField(field, doc, true),
+    );
+  });
+  els.form.replaceChildren(headerRow, ...rows);
 }
 
 function renderField(
@@ -1651,7 +1731,7 @@ els.localeSelect.addEventListener("change", () => {
 els.compareSelect.addEventListener("change", () => {
   const selected = els.compareSelect.value;
   state.compareLocale = selected === "" ? null : selected;
-  renderReferencePane();
+  renderEditor();
 });
 els.deleteEntryBtn.addEventListener("click", () => {
   void deleteCurrentEntry();
