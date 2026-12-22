@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -193,14 +194,80 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		}
 	}
 
+	originHost := "127.0.0.1"
+	originScheme := "http"
+	if parsed, pErr := url.Parse(originURL); pErr == nil {
+		if parsed.Hostname() != "" {
+			originHost = parsed.Hostname()
+		}
+		if parsed.Scheme != "" {
+			originScheme = parsed.Scheme
+		}
+	}
+
+	var servers []*http.Server
+	errCh := make(chan error, 3)
+	startPreviewServer := func(dir string, protect bool) (string, error) {
+		ln, lErr := net.Listen("tcp", "127.0.0.1:0")
+		if lErr != nil {
+			return "", fmt.Errorf("listen preview server: %w", lErr)
+		}
+		var guard *auth.Service
+		if protect {
+			guard = authSvc
+		}
+		pSrv := &http.Server{
+			Handler:           server.NewPreviewHandler(dir, guard),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		servers = append(servers, pSrv)
+		go func() {
+			if serveErr := pSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				errCh <- serveErr
+			}
+		}()
+		_, port, sErr := net.SplitHostPort(ln.Addr().String())
+		if sErr != nil {
+			return "", fmt.Errorf("parse preview port: %w", sErr)
+		}
+		return fmt.Sprintf("%s://%s:%s/", originScheme, originHost, port), nil
+	}
+
+	previewURL := ""
+	if distDir != "" {
+		previewURL, err = startPreviewServer(distDir, false)
+		if err != nil {
+			return err
+		}
+	}
+	draftPreviewURL := ""
+	if draftPreviewDir != "" {
+		draftPreviewURL, err = startPreviewServer(draftPreviewDir, authOn)
+		if err != nil {
+			return err
+		}
+	}
+
+	shutdownAll := func() error {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		var joined error
+		for _, s := range servers {
+			joined = errors.Join(joined, s.Shutdown(shutdownCtx))
+		}
+		return joined
+	}
+
 	serverCfg := server.Config{
-		SiteID:       *siteID,
-		Schema:       sch,
-		Store:        gitStore,
-		DistDir:      distDir,
-		DraftDistDir: draftPreviewDir,
-		SecureCookie: secureCookie,
-		Logger:       logger,
+		SiteID:          *siteID,
+		Schema:          sch,
+		Store:           gitStore,
+		DistDir:         distDir,
+		DraftDistDir:    draftPreviewDir,
+		PreviewURL:      previewURL,
+		DraftPreviewURL: draftPreviewURL,
+		SecureCookie:    secureCookie,
+		Logger:          logger,
 	}
 	if draftStore != nil {
 		serverCfg.Drafts = draftStore
@@ -210,7 +277,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	}
 	handler, err := server.New(serverCfg)
 	if err != nil {
-		return err
+		return errors.Join(err, shutdownAll())
 	}
 
 	srv := &http.Server{
@@ -218,13 +285,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
+	servers = append(servers, srv)
 
-	errCh := make(chan error, 1)
 	go func() {
 		if serveErr := srv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
-		close(errCh)
 	}()
 
 	ew := &errWriter{w: stdout}
@@ -232,24 +298,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	ew.printf("  root:   %s\n", absRoot)
 	ew.printf("  config: %s\n", cfgPath)
 	ew.printf("  auth:   %v\n", authOn)
-	if distDir != "" {
-		ew.printf("  preview: %s/preview/\n", originURL)
+	if previewURL != "" {
+		ew.printf("  preview: %s\n", previewURL)
 	}
-	if draftPreviewDir != "" {
-		ew.printf("  draft:   %s/draft-preview/\n", originURL)
+	if draftPreviewURL != "" {
+		ew.printf("  draft:   %s\n", draftPreviewURL)
 	}
 	if ew.err != nil {
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		return errors.Join(fmt.Errorf("write startup banner: %w", ew.err), srv.Shutdown(shutdownCtx))
+		return errors.Join(fmt.Errorf("write startup banner: %w", ew.err), shutdownAll())
 	}
 
 	select {
 	case err := <-errCh:
-		return err
+		return errors.Join(err, shutdownAll())
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		return shutdownAll()
 	}
 }

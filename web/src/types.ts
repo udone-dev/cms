@@ -103,6 +103,8 @@ export interface HealthResponse {
   readonly preview: boolean;
   readonly drafts: boolean;
   readonly draftPreview: boolean;
+  readonly previewUrl?: string;
+  readonly draftPreviewUrl?: string;
   readonly auth: boolean;
 }
 

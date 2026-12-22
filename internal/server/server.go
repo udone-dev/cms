@@ -63,29 +63,33 @@ var (
 
 // Config configures the HTTP server handler.
 type Config struct {
-	SiteID       string
-	Schema       *schema.Schema
-	Store        contentStore
-	Drafts       draftStore
-	Auth         authService
-	DistDir      string
-	DraftDistDir string
-	SecureCookie bool
-	Logger       *slog.Logger
+	SiteID          string
+	Schema          *schema.Schema
+	Store           contentStore
+	Drafts          draftStore
+	Auth            authService
+	DistDir         string
+	DraftDistDir    string
+	PreviewURL      string
+	DraftPreviewURL string
+	SecureCookie    bool
+	Logger          *slog.Logger
 }
 
 type ctxKeyUser struct{}
 
 type handler struct {
-	siteID       string
-	schema       *schema.Schema
-	store        contentStore
-	drafts       draftStore
-	auth         authService
-	preview      bool
-	draftPreview bool
-	secureCookie bool
-	logger       *slog.Logger
+	siteID          string
+	schema          *schema.Schema
+	store           contentStore
+	drafts          draftStore
+	auth            authService
+	preview         bool
+	draftPreview    bool
+	previewURL      string
+	draftPreviewURL string
+	secureCookie    bool
+	logger          *slog.Logger
 }
 
 // New builds the HTTP handler serving the CMS API, embedded admin UI, and optional preview handlers.
@@ -110,16 +114,27 @@ func New(cfg Config) (http.Handler, error) {
 		return nil, fmt.Errorf("server: load embedded ui: %w", err)
 	}
 
+	previewURL := cfg.PreviewURL
+	if previewURL == "" && cfg.DistDir != "" {
+		previewURL = "/preview/"
+	}
+	draftPreviewURL := cfg.DraftPreviewURL
+	if draftPreviewURL == "" && cfg.DraftDistDir != "" {
+		draftPreviewURL = "/draft-preview/"
+	}
+
 	h := &handler{
-		siteID:       siteID,
-		schema:       cfg.Schema,
-		store:        cfg.Store,
-		drafts:       cfg.Drafts,
-		auth:         cfg.Auth,
-		preview:      cfg.DistDir != "",
-		draftPreview: cfg.DraftDistDir != "",
-		secureCookie: cfg.SecureCookie,
-		logger:       logger,
+		siteID:          siteID,
+		schema:          cfg.Schema,
+		store:           cfg.Store,
+		drafts:          cfg.Drafts,
+		auth:            cfg.Auth,
+		preview:         previewURL != "",
+		draftPreview:    draftPreviewURL != "",
+		previewURL:      previewURL,
+		draftPreviewURL: draftPreviewURL,
+		secureCookie:    cfg.SecureCookie,
+		logger:          logger,
 	}
 
 	mux := http.NewServeMux()
@@ -248,14 +263,36 @@ func (h *handler) clearSessionCookie(w http.ResponseWriter) {
 	})
 }
 
+// NewPreviewHandler returns a handler serving dir at root "/", guarded by authSvc when non-nil.
+func NewPreviewHandler(dir string, authSvc *auth.Service) http.Handler {
+	fsHandler := http.FileServerFS(os.DirFS(dir))
+	if authSvc == nil {
+		return fsHandler
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(sessionCookieName)
+		if err != nil || c.Value == "" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if _, err := authSvc.AuthenticateSession(r.Context(), c.Value); err != nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		fsHandler.ServeHTTP(w, r)
+	})
+}
+
 func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	h.writeJSON(w, http.StatusOK, map[string]any{
-		"ok":           true,
-		"siteId":       h.siteID,
-		"preview":      h.preview,
-		"draftPreview": h.draftPreview,
-		"drafts":       h.drafts != nil,
-		"auth":         h.auth != nil,
+		"ok":              true,
+		"siteId":          h.siteID,
+		"preview":         h.preview,
+		"draftPreview":    h.draftPreview,
+		"previewUrl":      h.previewURL,
+		"draftPreviewUrl": h.draftPreviewURL,
+		"drafts":          h.drafts != nil,
+		"auth":            h.auth != nil,
 	})
 }
 
@@ -568,9 +605,13 @@ func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
+	previewURL := h.draftPreviewURL
+	if previewURL == "" {
+		previewURL = "/draft-preview/"
+	}
 	h.writeJSON(w, http.StatusOK, map[string]any{
 		"build":      build,
-		"previewUrl": "/draft-preview/",
+		"previewUrl": previewURL,
 	})
 }
 

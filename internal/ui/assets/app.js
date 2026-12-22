@@ -215,6 +215,7 @@ async function init() {
     state.previewEnabled = health.preview;
     state.draftsEnabled = health.drafts;
     state.draftPreviewEnabled = health.draftPreview;
+    els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
     const me = await api.requestJSON("/api/auth/me");
     state.authEnabled = me.authEnabled;
@@ -829,6 +830,11 @@ async function previewDraft() {
   if (state.collection === null || state.slug === null) return;
   clearStatus();
   els.previewDraftBtn.disabled = true;
+  const previewWin = globalThis.open("", "_blank");
+  if (previewWin !== null) {
+    previewWin.document.title = "Building draft preview\u2026";
+    previewWin.document.body.textContent = "Building draft preview\u2026";
+  }
   try {
     const colName = encodeURIComponent(state.collection.name);
     const res = await api.requestJSON(`/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/preview`, {
@@ -841,13 +847,24 @@ async function previewDraft() {
       })
     });
     if (!res.build.ok) {
+      previewWin?.close();
       showStatus(`Preview build failed:
 ${res.build.output ?? ""}`, "err");
       return;
     }
-    showStatus(`Draft preview ready (${res.build.durationMs}ms).`, "ok");
-    globalThis.open(res.previewUrl || "/draft-preview/", "_blank", "noopener");
+    const targetUrl = res.previewUrl || "/draft-preview/";
+    if (previewWin !== null) {
+      previewWin.location.href = targetUrl;
+    }
+    els.statusBanner.hidden = false;
+    els.statusBanner.className = "status-banner ok";
+    els.statusBanner.replaceChildren(`Draft preview ready (${res.build.durationMs}ms). `, el("a", {
+      href: targetUrl,
+      target: "_blank",
+      rel: "noopener"
+    }, "Open draft preview \u2197"));
   } catch (err) {
+    previewWin?.close();
     showStatus(`Preview failed: ${errorMessage(err)}`, "err");
   } finally {
     els.previewDraftBtn.disabled = false;
