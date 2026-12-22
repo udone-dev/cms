@@ -2,6 +2,7 @@ import {
   ApiClient,
   base64urlToBytes,
   bytesToBase64url,
+  chooseDefaultCompareLocale,
   computeSyncedScrollTop,
   countChars,
   estimateReadingMinutes,
@@ -13,6 +14,9 @@ import {
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
+  swapCompareLocales,
+  switchActiveLocale,
+  switchCompareLocale,
   syncDuplicateFields,
   wrapSelection,
 } from "./logic.ts";
@@ -120,7 +124,7 @@ const els = {
   dirtyIndicator: requireElement<HTMLElement>("dirty-indicator"),
   i18nControls: requireElement<HTMLElement>("i18n-controls"),
   localeSelect: requireElement<HTMLSelectElement>("locale-select"),
-  compareSelect: requireElement<HTMLSelectElement>("compare-select"),
+  compareToggleBtn: requireElement<HTMLButtonElement>("compare-toggle-btn"),
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
   saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
@@ -623,18 +627,10 @@ function renderLocaleTabs(): void {
   );
   els.localeSelect.value = state.activeLocale;
 
-  const others = state.locales.filter((loc) => loc !== state.activeLocale);
-  els.compareSelect.replaceChildren(
-    el("option", { value: "" }, "Compare: Off"),
-    ...others.map((loc) =>
-      el(
-        "option",
-        { value: loc, selected: loc === state.compareLocale },
-        `Compare: ${loc.toUpperCase()}`,
-      )
-    ),
-  );
-  els.compareSelect.value = state.compareLocale ?? "";
+  const isComparing = state.compareLocale !== null && state.compareLocale !== state.activeLocale;
+  els.compareToggleBtn.classList.toggle("active", isComparing);
+  els.compareToggleBtn.setAttribute("aria-pressed", String(isComparing));
+  els.compareToggleBtn.textContent = isComparing ? "Compare: On" : "Compare";
 }
 
 function renderReferenceFieldCard(
@@ -805,11 +801,63 @@ function renderEditor(): void {
   }
 
   const refDoc = state.data[refLoc] ?? {};
+  const refLabel = state.locales.length > 2
+    ? el(
+      "div",
+      { class: "compare-ref-meta" },
+      el("span", { class: "compare-col-label" }, "Reference"),
+      el(
+        "select",
+        {
+          class: "compare-ref-select",
+          "aria-label": "Reference locale",
+          onChange: (e) => {
+            const target = e.target as HTMLSelectElement;
+            const next = switchCompareLocale(
+              { activeLocale: state.activeLocale, compareLocale: state.compareLocale },
+              target.value,
+              state.locales,
+            );
+            state.activeLocale = next.activeLocale;
+            state.compareLocale = next.compareLocale;
+            renderEditor();
+          },
+        },
+        ...state.locales.map((loc) =>
+          el("option", { value: loc, selected: loc === refLoc }, loc.toUpperCase())
+        ),
+      ),
+    )
+    : el("div", { class: "compare-col-label" }, `Reference · ${refLoc.toUpperCase()} (read-only)`);
+
+  const swapBtn = el(
+    "button",
+    {
+      type: "button",
+      class: "btn-ghost compare-swap-btn",
+      title: "Swap reference and editing locales",
+      onClick: () => {
+        const next = swapCompareLocales({
+          activeLocale: state.activeLocale,
+          compareLocale: state.compareLocale,
+        });
+        state.activeLocale = next.activeLocale;
+        state.compareLocale = next.compareLocale;
+        renderEditor();
+      },
+    },
+    "⇄ Swap",
+  );
+
   const headerRow = el(
     "div",
     { class: "compare-header-row" },
-    el("div", { class: "compare-col-label" }, `Reference · ${refLoc.toUpperCase()} (read-only)`),
-    el("div", { class: "compare-col-label" }, `Editing · ${state.activeLocale.toUpperCase()}`),
+    el("div", { class: "compare-col-head" }, refLabel, swapBtn),
+    el(
+      "div",
+      { class: "compare-col-head" },
+      el("div", { class: "compare-col-label" }, `Editing · ${state.activeLocale.toUpperCase()}`),
+    ),
   );
   const rows = col.fields.map((field) => {
     const canCopy = field.widget !== "list" && field.widget !== "object";
@@ -1724,13 +1772,21 @@ els.draftsOnly.addEventListener("change", () => {
   renderEntries(state.entries);
 });
 els.localeSelect.addEventListener("change", () => {
-  state.activeLocale = els.localeSelect.value;
-  if (state.compareLocale === state.activeLocale) state.compareLocale = null;
+  const next = switchActiveLocale(
+    { activeLocale: state.activeLocale, compareLocale: state.compareLocale },
+    els.localeSelect.value,
+    state.locales,
+  );
+  state.activeLocale = next.activeLocale;
+  state.compareLocale = next.compareLocale;
   renderEditor();
 });
-els.compareSelect.addEventListener("change", () => {
-  const selected = els.compareSelect.value;
-  state.compareLocale = selected === "" ? null : selected;
+els.compareToggleBtn.addEventListener("click", () => {
+  if (state.compareLocale !== null) {
+    state.compareLocale = null;
+  } else {
+    state.compareLocale = chooseDefaultCompareLocale(state.locales, state.activeLocale);
+  }
   renderEditor();
 });
 els.deleteEntryBtn.addEventListener("click", () => {

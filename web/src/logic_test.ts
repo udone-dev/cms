@@ -5,6 +5,7 @@ import {
   ApiError,
   base64urlToBytes,
   bytesToBase64url,
+  chooseDefaultCompareLocale,
   computeSyncedScrollTop,
   countChars,
   estimateReadingMinutes,
@@ -16,6 +17,9 @@ import {
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
+  swapCompareLocales,
+  switchActiveLocale,
+  switchCompareLocale,
   syncDuplicateFields,
   type Transport,
   type TransportResponse,
@@ -361,6 +365,80 @@ test("getLocaleStatus prioritizes draft over published and defaults to missing",
 
     assertEquals(actual, c.expected);
   }
+});
+
+test("chooseDefaultCompareLocale picks source locale or first alternate", () => {
+  const cases = [
+    { locales: ["ja"], active: "ja", expected: null },
+    { locales: ["ja", "en"], active: "ja", expected: "en" },
+    { locales: ["ja", "en"], active: "en", expected: "ja" },
+    { locales: ["ja", "en", "zh"], active: "zh", expected: "ja" },
+  ] as const;
+
+  for (const c of cases) {
+    assertEquals(chooseDefaultCompareLocale(c.locales, c.active), c.expected);
+  }
+});
+
+test("switchActiveLocale auto-swaps when choosing the current compare locale", () => {
+  const locales = ["ja", "en", "zh"] as const;
+  const cases = [
+    {
+      pair: { activeLocale: "ja", compareLocale: null },
+      next: "en",
+      expected: { activeLocale: "en", compareLocale: null },
+    },
+    {
+      pair: { activeLocale: "ja", compareLocale: "en" },
+      next: "zh",
+      expected: { activeLocale: "zh", compareLocale: "en" },
+    },
+    {
+      pair: { activeLocale: "ja", compareLocale: "en" },
+      next: "en",
+      expected: { activeLocale: "en", compareLocale: "ja" },
+    },
+  ] as const;
+
+  for (const c of cases) {
+    assertEquals(switchActiveLocale(c.pair, c.next, locales), c.expected);
+  }
+});
+
+test("switchCompareLocale auto-swaps when choosing the current active locale", () => {
+  const locales = ["ja", "en", "zh"] as const;
+  const cases = [
+    {
+      pair: { activeLocale: "ja", compareLocale: "en" },
+      next: null,
+      expected: { activeLocale: "ja", compareLocale: null },
+    },
+    {
+      pair: { activeLocale: "ja", compareLocale: "en" },
+      next: "zh",
+      expected: { activeLocale: "ja", compareLocale: "zh" },
+    },
+    {
+      pair: { activeLocale: "ja", compareLocale: "en" },
+      next: "ja",
+      expected: { activeLocale: "en", compareLocale: "ja" },
+    },
+  ] as const;
+
+  for (const c of cases) {
+    assertEquals(switchCompareLocale(c.pair, c.next, locales), c.expected);
+  }
+});
+
+test("swapCompareLocales swaps active and compare locales when comparing", () => {
+  assertEquals(
+    swapCompareLocales({ activeLocale: "ja", compareLocale: "en" }),
+    { activeLocale: "en", compareLocale: "ja" },
+  );
+  assertEquals(
+    swapCompareLocales({ activeLocale: "ja", compareLocale: null }),
+    { activeLocale: "ja", compareLocale: null },
+  );
 });
 
 test("syncDuplicateFields copies duplicate fields without mutating inputs", () => {
