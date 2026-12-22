@@ -1,0 +1,1036 @@
+import {
+  ApiClient,
+  base64urlToBytes,
+  bytesToBase64url,
+  getCollectionLocales,
+  normalizeDateInput,
+  renderMarkdownPreview,
+  renderSummaryTemplate,
+} from "./logic.ts";
+import type {
+  AuthMeResponse,
+  Collection,
+  EntryResponse,
+  EntrySummary,
+  Field,
+  HealthResponse,
+  MediaUploadResponse,
+  PasskeyBeginResponse,
+  PreviewResponse,
+  SaveResult,
+  Schema,
+  StatusKind,
+  UserInfo,
+} from "./types.ts";
+
+interface AppState {
+  schema: Schema | null;
+  collection: Collection | null;
+  slug: string | null;
+  isNew: boolean;
+  hasDraft: boolean;
+  draftsEnabled: boolean;
+  draftPreviewEnabled: boolean;
+  previewEnabled: boolean;
+  authEnabled: boolean;
+  user: UserInfo | null;
+  locales: readonly string[];
+  activeLocale: string;
+  data: Record<string, Record<string, unknown>>;
+}
+
+const state: AppState = {
+  schema: null,
+  collection: null,
+  slug: null,
+  isNew: false,
+  hasDraft: false,
+  draftsEnabled: false,
+  draftPreviewEnabled: false,
+  previewEnabled: false,
+  authEnabled: false,
+  user: null,
+  locales: [],
+  activeLocale: "default",
+  data: {},
+};
+
+const api = new ApiClient();
+
+function requireElement<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (node === null) {
+    throw new Error(`missing required element #${id}`);
+  }
+  return node as T;
+}
+
+const els = {
+  loginView: requireElement<HTMLElement>("login-view"),
+  loginStatus: requireElement<HTMLElement>("login-status"),
+  magicForm: requireElement<HTMLFormElement>("magic-form"),
+  loginEmail: requireElement<HTMLInputElement>("login-email"),
+  magicBtn: requireElement<HTMLButtonElement>("magic-btn"),
+  passkeyLoginBtn: requireElement<HTMLButtonElement>("passkey-login-btn"),
+  appShell: requireElement<HTMLElement>("app-shell"),
+  siteId: requireElement<HTMLElement>("site-id"),
+  collections: requireElement<HTMLElement>("collections"),
+  entries: requireElement<HTMLElement>("entries"),
+  newEntryBtn: requireElement<HTMLButtonElement>("new-entry-btn"),
+  previewLink: requireElement<HTMLAnchorElement>("preview-link"),
+  userPanel: requireElement<HTMLElement>("user-panel"),
+  userEmail: requireElement<HTMLElement>("user-email"),
+  addPasskeyBtn: requireElement<HTMLButtonElement>("add-passkey-btn"),
+  logoutBtn: requireElement<HTMLButtonElement>("logout-btn"),
+  entryTitle: requireElement<HTMLElement>("entry-title"),
+  entryBadge: requireElement<HTMLElement>("entry-badge"),
+  entryMeta: requireElement<HTMLElement>("entry-meta"),
+  localeTabs: requireElement<HTMLElement>("locale-tabs"),
+  discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
+  saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
+  previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
+  saveBtn: requireElement<HTMLButtonElement>("save-btn"),
+  statusBanner: requireElement<HTMLElement>("status-banner"),
+  form: requireElement<HTMLFormElement>("editor-form"),
+};
+
+type Child = Node | string | null | undefined | false;
+type Attrs = Readonly<Record<string, string | boolean | number | EventListener | undefined | null>>;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs: Attrs = {},
+  ...children: readonly Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [key, val] of Object.entries(attrs)) {
+    if (val === undefined || val === null || val === false) continue;
+    if (key === "class") {
+      node.className = String(val);
+    } else if (key.startsWith("on") && typeof val === "function") {
+      node.addEventListener(key.slice(2).toLowerCase(), val);
+    } else if (val === true) {
+      node.setAttribute(key, "");
+    } else {
+      node.setAttribute(key, String(val));
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child);
+  }
+  return node;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function showBanner(target: HTMLElement, message: string, kind: StatusKind = "ok"): void {
+  target.hidden = false;
+  target.className = `status-banner ${kind}`;
+  target.textContent = message;
+}
+
+function showStatus(message: string, kind: StatusKind = "ok"): void {
+  showBanner(els.statusBanner, message, kind);
+}
+
+function clearStatus(): void {
+  els.statusBanner.hidden = true;
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toStringValue(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+function ensureLocaleDoc(locale: string): Record<string, unknown> {
+  const existing = state.data[locale];
+  if (existing !== undefined) return existing;
+  const created: Record<string, unknown> = {};
+  state.data[locale] = created;
+  return created;
+}
+
+async function init(): Promise<void> {
+  try {
+    const health = await api.requestJSON<HealthResponse>("/api/health");
+    els.siteId.textContent = health.siteId || "local";
+    state.previewEnabled = health.preview;
+    state.draftsEnabled = health.drafts;
+    state.draftPreviewEnabled = health.draftPreview;
+    els.previewLink.hidden = !state.previewEnabled;
+
+    const me = await api.requestJSON<AuthMeResponse>("/api/auth/me");
+    state.authEnabled = me.authEnabled;
+    state.user = me.user ?? null;
+
+    if (state.authEnabled && state.user === null) {
+      els.loginView.hidden = false;
+      els.appShell.hidden = true;
+      if (new URLSearchParams(location.search).get("authError")) {
+        showBanner(els.loginStatus, "Invalid or expired sign-in link.", "err");
+      }
+      return;
+    }
+
+    els.loginView.hidden = true;
+    els.appShell.hidden = false;
+    if (state.authEnabled && state.user !== null) {
+      els.userPanel.hidden = false;
+      els.userEmail.textContent = state.user.email;
+    } else {
+      els.userPanel.hidden = true;
+    }
+
+    const schema = await api.requestJSON<Schema>("/api/schema");
+    state.schema = schema;
+    renderCollections();
+    const first = schema.collections[0];
+    if (first !== undefined) {
+      await selectCollection(first.name);
+    } else {
+      els.entryTitle.textContent = "No collections configured";
+    }
+  } catch (err) {
+    els.appShell.hidden = false;
+    els.entryTitle.textContent = "Failed to load CMS";
+    showStatus(errorMessage(err), "err");
+  }
+}
+
+async function requestMagicLink(e: Event): Promise<void> {
+  e.preventDefault();
+  const email = els.loginEmail.value.trim();
+  if (email === "") return;
+  els.magicBtn.disabled = true;
+  try {
+    await api.requestJSON<{ ok: boolean }>("/api/auth/magic-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    showBanner(els.loginStatus, "If that email is registered, a sign-in link has been sent.", "ok");
+  } catch (err) {
+    showBanner(els.loginStatus, errorMessage(err), "err");
+  } finally {
+    els.magicBtn.disabled = false;
+  }
+}
+
+async function loginWithPasskey(): Promise<void> {
+  if (!("PublicKeyCredential" in globalThis)) {
+    showBanner(els.loginStatus, "Passkeys are not supported in this browser.", "err");
+    return;
+  }
+  try {
+    const email = els.loginEmail.value.trim();
+    const begin = await api.requestJSON<PasskeyBeginResponse>("/api/auth/passkey/login/begin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const pub = begin.options.publicKey;
+    const challenge = typeof pub.challenge === "string" ? base64urlToBytes(pub.challenge) : null;
+    if (challenge === null) throw new Error("invalid passkey challenge");
+
+    const allowRaw = Array.isArray(pub.allowCredentials) ? pub.allowCredentials : undefined;
+    const allowCredentials: PublicKeyCredentialDescriptor[] | undefined = allowRaw?.map((item) => {
+      const rec = isObjectRecord(item) ? item : {};
+      return {
+        type: "public-key",
+        id: base64urlToBytes(toStringValue(rec.id)),
+      };
+    });
+
+    const credential = await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        rpId: typeof pub.rpId === "string" ? pub.rpId : undefined,
+        timeout: typeof pub.timeout === "number" ? pub.timeout : undefined,
+        allowCredentials,
+      },
+    });
+    if (!(credential instanceof PublicKeyCredential)) {
+      throw new Error("no passkey credential returned");
+    }
+    const resp = credential.response;
+    if (!(resp instanceof AuthenticatorAssertionResponse)) {
+      throw new Error("unexpected authenticator response");
+    }
+
+    const body = {
+      id: credential.id,
+      rawId: bytesToBase64url(credential.rawId),
+      type: credential.type,
+      response: {
+        authenticatorData: bytesToBase64url(resp.authenticatorData),
+        clientDataJSON: bytesToBase64url(resp.clientDataJSON),
+        signature: bytesToBase64url(resp.signature),
+        userHandle: resp.userHandle !== null ? bytesToBase64url(resp.userHandle) : null,
+      },
+    };
+    await api.requestJSON<{ ok: boolean }>(
+      `/api/auth/passkey/login/finish?challengeId=${encodeURIComponent(begin.challengeId)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    location.reload();
+  } catch (err) {
+    showBanner(els.loginStatus, `Passkey sign-in failed: ${errorMessage(err)}`, "err");
+  }
+}
+
+async function registerPasskey(): Promise<void> {
+  if (!("PublicKeyCredential" in globalThis)) {
+    showStatus("Passkeys are not supported in this browser.", "err");
+    return;
+  }
+  try {
+    const begin = await api.requestJSON<PasskeyBeginResponse>("/api/auth/passkey/register/begin", {
+      method: "POST",
+    });
+    const pub = begin.options.publicKey;
+    const challenge = typeof pub.challenge === "string" ? base64urlToBytes(pub.challenge) : null;
+    const userObj = isObjectRecord(pub.user) ? pub.user : null;
+    const rpObj = isObjectRecord(pub.rp) ? pub.rp : null;
+    if (challenge === null || userObj === null || rpObj === null) {
+      throw new Error("invalid passkey registration options");
+    }
+
+    const credParams = Array.isArray(pub.pubKeyCredParams)
+      ? pub.pubKeyCredParams.map((item) => {
+        const rec = isObjectRecord(item) ? item : {};
+        return {
+          type: "public-key" as const,
+          alg: typeof rec.alg === "number" ? rec.alg : -7,
+        };
+      })
+      : [{ type: "public-key" as const, alg: -7 }];
+
+    const credential = await navigator.credentials.create({
+      publicKey: {
+        challenge,
+        rp: {
+          name: toStringValue(rpObj.name) || "Udone CMS",
+          id: typeof rpObj.id === "string" ? rpObj.id : undefined,
+        },
+        user: {
+          id: base64urlToBytes(toStringValue(userObj.id)),
+          name: toStringValue(userObj.name),
+          displayName: toStringValue(userObj.displayName),
+        },
+        pubKeyCredParams: credParams,
+        timeout: typeof pub.timeout === "number" ? pub.timeout : undefined,
+      },
+    });
+    if (!(credential instanceof PublicKeyCredential)) {
+      throw new Error("no passkey credential created");
+    }
+    const resp = credential.response;
+    if (!(resp instanceof AuthenticatorAttestationResponse)) {
+      throw new Error("unexpected attestation response");
+    }
+
+    const body = {
+      id: credential.id,
+      rawId: bytesToBase64url(credential.rawId),
+      type: credential.type,
+      response: {
+        attestationObject: bytesToBase64url(resp.attestationObject),
+        clientDataJSON: bytesToBase64url(resp.clientDataJSON),
+      },
+    };
+    await api.requestJSON<{ ok: boolean }>(
+      `/api/auth/passkey/register/finish?challengeId=${
+        encodeURIComponent(begin.challengeId)
+      }&name=Browser`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    showStatus("Passkey registered.", "ok");
+  } catch (err) {
+    showStatus(`Passkey registration failed: ${errorMessage(err)}`, "err");
+  }
+}
+
+async function logout(): Promise<void> {
+  await api.requestJSON<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
+  location.reload();
+}
+
+function renderCollections(): void {
+  const schema = state.schema;
+  if (schema === null) return;
+  els.collections.replaceChildren(
+    ...schema.collections.map((col) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: `nav-item ${state.collection?.name === col.name ? "active" : ""}`,
+          onClick: () => {
+            void selectCollection(col.name);
+          },
+        },
+        col.label || col.name,
+      )
+    ),
+  );
+}
+
+async function selectCollection(name: string): Promise<void> {
+  if (state.schema === null) return;
+  clearStatus();
+  const col = state.schema.collections.find((c) => c.name === name);
+  if (col === undefined) return;
+
+  state.collection = col;
+  state.locales = getCollectionLocales(col, state.schema);
+  state.activeLocale = state.locales[0] ?? "default";
+  els.newEntryBtn.hidden = !col.create;
+  renderCollections();
+
+  const entries = await api.requestJSON<readonly EntrySummary[]>(
+    `/api/collections/${encodeURIComponent(name)}/entries`,
+  );
+  renderEntries(entries);
+  const firstEntry = entries[0];
+  if (firstEntry !== undefined) {
+    await selectEntry(firstEntry.slug);
+  } else {
+    state.slug = null;
+    state.data = {};
+    els.entryTitle.textContent = col.label || col.name;
+    els.entryBadge.hidden = true;
+    els.entryMeta.textContent = "No entries yet";
+    els.saveBtn.disabled = true;
+    els.saveDraftBtn.hidden = true;
+    els.previewDraftBtn.hidden = true;
+    els.discardDraftBtn.hidden = true;
+    els.localeTabs.replaceChildren();
+    els.form.replaceChildren();
+  }
+}
+
+function renderEntries(entries: readonly EntrySummary[]): void {
+  els.entries.replaceChildren(
+    ...entries.map((entry) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: `nav-item ${state.slug === entry.slug ? "active" : ""}`,
+          onClick: () => {
+            void selectEntry(entry.slug);
+          },
+        },
+        el("span", {}, entry.summary || entry.slug),
+        entry.hasDraft ? el("span", { class: "badge draft" }, "Draft") : null,
+      )
+    ),
+  );
+}
+
+async function selectEntry(slug: string): Promise<void> {
+  const col = state.collection;
+  if (col === null) return;
+  clearStatus();
+
+  const entry = await api.requestJSON<EntryResponse>(
+    `/api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
+  );
+  state.slug = entry.slug;
+  state.isNew = false;
+  state.hasDraft = entry.hasDraft;
+  state.data = entry.hasDraft && entry.draft !== undefined
+    ? structuredClone(entry.draft.locales)
+    : structuredClone(entry.locales);
+  for (const loc of state.locales) {
+    ensureLocaleDoc(loc);
+  }
+  if (!state.locales.includes(state.activeLocale)) {
+    state.activeLocale = state.locales[0] ?? "default";
+  }
+
+  const entries = await api.requestJSON<readonly EntrySummary[]>(
+    `/api/collections/${encodeURIComponent(col.name)}/entries`,
+  );
+  renderEntries(entries);
+  renderEditor();
+}
+
+function startNewEntry(): void {
+  const slug = prompt("New entry slug (letters, numbers, -, _):");
+  if (slug === null || slug.trim() === "") return;
+  clearStatus();
+  state.slug = slug.trim();
+  state.isNew = true;
+  state.hasDraft = false;
+  state.data = {};
+  for (const loc of state.locales) {
+    ensureLocaleDoc(loc);
+  }
+  state.activeLocale = state.locales[0] ?? "default";
+  renderEditor();
+}
+
+function renderLocaleTabs(): void {
+  if (state.locales.length <= 1) {
+    els.localeTabs.replaceChildren();
+    return;
+  }
+  els.localeTabs.replaceChildren(
+    ...state.locales.map((loc) =>
+      el(
+        "button",
+        {
+          type: "button",
+          class: `locale-tab ${state.activeLocale === loc ? "active" : ""}`,
+          onClick: () => {
+            state.activeLocale = loc;
+            renderEditor();
+          },
+        },
+        loc.toUpperCase(),
+      )
+    ),
+  );
+}
+
+function updateBadgesAndActions(): void {
+  els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
+  els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
+  els.discardDraftBtn.hidden = !state.hasDraft || state.isNew;
+  if (state.isNew) {
+    els.entryBadge.hidden = true;
+  } else {
+    els.entryBadge.hidden = false;
+    els.entryBadge.className = `badge ${state.hasDraft ? "draft" : "published"}`;
+    els.entryBadge.textContent = state.hasDraft ? "Draft" : "Published";
+  }
+}
+
+function renderEditor(): void {
+  const col = state.collection;
+  if (col === null) return;
+  const doc = ensureLocaleDoc(state.activeLocale);
+
+  els.entryTitle.textContent = toStringValue(doc.title) || state.slug || col.name;
+  els.entryMeta.textContent = `${col.name} / ${state.slug ?? ""} (${state.activeLocale})`;
+  els.saveBtn.disabled = false;
+  updateBadgesAndActions();
+
+  renderLocaleTabs();
+  els.form.replaceChildren(...col.fields.map((field) => renderField(field, doc, true)));
+}
+
+function renderField(
+  field: Field,
+  container: Record<string, unknown>,
+  topLevel: boolean,
+): HTMLElement {
+  const label = el(
+    "label",
+    { class: "field-label" },
+    field.label || field.name,
+    field.required ? "" : " (optional)",
+  );
+  const hint = field.hint ? el("p", { class: "field-hint" }, field.hint) : null;
+  const wrapperClass = topLevel ? "field" : "nested-field";
+  const value = container[field.name];
+
+  switch (field.widget) {
+    case "text":
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        el(
+          "textarea",
+          {
+            onInput: (e) => {
+              const target = e.target as HTMLTextAreaElement;
+              container[field.name] = target.value;
+            },
+          },
+          toStringValue(value),
+        ),
+        hint,
+      );
+
+    case "markdown": {
+      let previewing = false;
+      const textarea = el(
+        "textarea",
+        {
+          class: "md-area",
+          onInput: (e) => {
+            const target = e.target as HTMLTextAreaElement;
+            container[field.name] = target.value;
+          },
+        },
+        toStringValue(value),
+      );
+      const preview = el("div", { class: "md-preview", hidden: true });
+      const toggleBtn = el(
+        "button",
+        {
+          type: "button",
+          class: "btn-ghost",
+          onClick: () => {
+            previewing = !previewing;
+            textarea.hidden = previewing;
+            preview.hidden = !previewing;
+            toggleBtn.textContent = previewing ? "Edit" : "Preview";
+            if (previewing) {
+              preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+            }
+          },
+        },
+        "Preview",
+      );
+      return el(
+        "div",
+        { class: wrapperClass },
+        el("div", { class: "sidebar-row" }, label, el("div", { class: "md-toolbar" }, toggleBtn)),
+        textarea,
+        preview,
+        hint,
+      );
+    }
+
+    case "datetime": {
+      const dateOnly = field.timeFormat === false;
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        el("input", {
+          type: dateOnly ? "date" : "datetime-local",
+          value: normalizeDateInput(value, dateOnly),
+          onInput: (e) => {
+            const target = e.target as HTMLInputElement;
+            container[field.name] = target.value;
+          },
+        }),
+        hint,
+      );
+    }
+
+    case "select":
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        el(
+          "select",
+          {
+            onChange: (e) => {
+              const target = e.target as HTMLSelectElement;
+              container[field.name] = target.value;
+            },
+          },
+          el("option", { value: "" }, "—"),
+          ...(field.options ?? []).map((opt) =>
+            el("option", { value: opt, selected: value === opt }, opt)
+          ),
+        ),
+        hint,
+      );
+
+    case "boolean":
+      return el(
+        "div",
+        { class: wrapperClass },
+        el(
+          "label",
+          { class: "field-label" },
+          el("input", {
+            type: "checkbox",
+            checked: Boolean(value),
+            onChange: (e) => {
+              const target = e.target as HTMLInputElement;
+              container[field.name] = target.checked;
+            },
+          }),
+          ` ${field.label || field.name}`,
+        ),
+        hint,
+      );
+
+    case "number":
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        el("input", {
+          type: "number",
+          value: toStringValue(value),
+          onInput: (e) => {
+            const target = e.target as HTMLInputElement;
+            container[field.name] = target.value === "" ? null : Number(target.value);
+          },
+        }),
+        hint,
+      );
+
+    case "image": {
+      const textInput = el("input", {
+        type: "text",
+        value: toStringValue(value),
+        onInput: (e) => {
+          const target = e.target as HTMLInputElement;
+          container[field.name] = target.value;
+        },
+      });
+      const fileInput = el("input", {
+        type: "file",
+        accept: "image/*",
+        hidden: true,
+        onChange: (e) => {
+          const target = e.target as HTMLInputElement;
+          const file = target.files?.[0];
+          if (file === undefined) return;
+          void (async () => {
+            try {
+              const form = new FormData();
+              form.append("file", file);
+              const res = await api.requestJSON<MediaUploadResponse>("/api/media", {
+                method: "POST",
+                body: form,
+              });
+              container[field.name] = res.url;
+              textInput.value = res.url;
+              showStatus(`Uploaded ${res.url}`, "ok");
+            } catch (err) {
+              showStatus(`Upload failed: ${errorMessage(err)}`, "err");
+            }
+          })();
+        },
+      });
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        el(
+          "div",
+          { class: "image-row" },
+          textInput,
+          el(
+            "button",
+            { type: "button", class: "btn-ghost", onClick: () => fileInput.click() },
+            "Upload",
+          ),
+          fileInput,
+        ),
+        hint,
+      );
+    }
+
+    case "object": {
+      const rawObj = container[field.name];
+      const obj = isObjectRecord(rawObj) ? rawObj : {};
+      container[field.name] = obj;
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        hint,
+        el(
+          "div",
+          { class: "object-group" },
+          ...(field.fields ?? []).map((child) => renderField(child, obj, false)),
+        ),
+      );
+    }
+
+    case "list": {
+      const rawList = container[field.name];
+      const items: Record<string, unknown>[] = Array.isArray(rawList)
+        ? rawList.map((item) => (isObjectRecord(item) ? item : {}))
+        : [];
+      container[field.name] = items;
+      const listContainer = el("div", { class: "list-items" });
+
+      const itemTitle = (obj: Readonly<Record<string, unknown>>, idx: number): string => {
+        const fallback = toStringValue(obj.title) || toStringValue(obj.name) ||
+          toStringValue(obj.label) || `Item ${idx + 1}`;
+        return renderSummaryTemplate(field.summary, obj, fallback);
+      };
+
+      const rerenderList = (openIndex = -1): void => {
+        listContainer.replaceChildren(
+          ...items.map((obj, idx) => {
+            const body = el("div", { class: "list-item-body", hidden: idx !== openIndex });
+            const titleSpan = el("span", { class: "list-item-title" }, itemTitle(obj, idx));
+
+            body.append(...(field.fields ?? []).map((cf) => renderField(cf, obj, false)));
+            body.addEventListener("input", () => {
+              titleSpan.textContent = itemTitle(obj, idx);
+            });
+
+            const head = el(
+              "div",
+              {
+                class: "list-item-head",
+                onClick: (e) => {
+                  if (e.target instanceof Element && e.target.closest("button")) return;
+                  body.hidden = !body.hidden;
+                },
+              },
+              titleSpan,
+              el(
+                "div",
+                { class: "list-item-actions" },
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn-ghost",
+                    onClick: () => {
+                      const prev = items[idx - 1];
+                      if (idx === 0 || prev === undefined) return;
+                      items[idx - 1] = obj;
+                      items[idx] = prev;
+                      rerenderList(idx - 1);
+                    },
+                  },
+                  "↑",
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn-ghost",
+                    onClick: () => {
+                      const next = items[idx + 1];
+                      if (next === undefined) return;
+                      items[idx + 1] = obj;
+                      items[idx] = next;
+                      rerenderList(idx + 1);
+                    },
+                  },
+                  "↓",
+                ),
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn-ghost btn-danger",
+                    onClick: () => {
+                      items.splice(idx, 1);
+                      rerenderList();
+                    },
+                  },
+                  "Delete",
+                ),
+              ),
+            );
+            return el("div", { class: "list-item" }, head, body);
+          }),
+        );
+      };
+
+      rerenderList();
+      return el(
+        "div",
+        { class: wrapperClass },
+        el(
+          "div",
+          { class: "sidebar-row" },
+          label,
+          el(
+            "button",
+            {
+              type: "button",
+              class: "btn-ghost",
+              onClick: () => {
+                items.push({});
+                rerenderList(items.length - 1);
+              },
+            },
+            "+ Add item",
+          ),
+        ),
+        hint,
+        listContainer,
+      );
+    }
+
+    default:
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        el("input", {
+          type: "text",
+          value: toStringValue(value),
+          onInput: (e) => {
+            const target = e.target as HTMLInputElement;
+            container[field.name] = target.value;
+            if (topLevel && field.name === "title") {
+              els.entryTitle.textContent = target.value || state.slug || "";
+            }
+          },
+        }),
+        hint,
+      );
+  }
+}
+
+async function saveDraft(): Promise<void> {
+  if (state.collection === null || state.slug === null) return;
+  clearStatus();
+  try {
+    const colName = encodeURIComponent(state.collection.name);
+    await api.requestJSON<unknown>(
+      `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/draft`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locales: state.data }),
+      },
+    );
+    state.hasDraft = true;
+    updateBadgesAndActions();
+    const entries = await api.requestJSON<readonly EntrySummary[]>(
+      `/api/collections/${colName}/entries`,
+    );
+    renderEntries(entries);
+    showStatus("Draft saved.", "ok");
+  } catch (err) {
+    showStatus(`Draft save failed: ${errorMessage(err)}`, "err");
+  }
+}
+
+async function discardDraft(): Promise<void> {
+  if (state.collection === null || state.slug === null) return;
+  try {
+    const colName = encodeURIComponent(state.collection.name);
+    await api.requestJSON<{ ok: boolean }>(
+      `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/draft`,
+      { method: "DELETE" },
+    );
+    await selectEntry(state.slug);
+    showStatus("Draft discarded.", "ok");
+  } catch (err) {
+    showStatus(`Discard failed: ${errorMessage(err)}`, "err");
+  }
+}
+
+async function previewDraft(): Promise<void> {
+  if (state.collection === null || state.slug === null) return;
+  clearStatus();
+  els.previewDraftBtn.disabled = true;
+  try {
+    const colName = encodeURIComponent(state.collection.name);
+    const res = await api.requestJSON<PreviewResponse>(
+      `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/preview`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locales: state.data }),
+      },
+    );
+    if (!res.build.ok) {
+      showStatus(`Preview build failed:\n${res.build.output ?? ""}`, "err");
+      return;
+    }
+    showStatus(`Draft preview ready (${res.build.durationMs}ms).`, "ok");
+    globalThis.open(res.previewUrl || "/draft-preview/", "_blank", "noopener");
+  } catch (err) {
+    showStatus(`Preview failed: ${errorMessage(err)}`, "err");
+  } finally {
+    els.previewDraftBtn.disabled = false;
+  }
+}
+
+async function publishCurrent(): Promise<void> {
+  if (state.collection === null || state.slug === null) return;
+  els.saveBtn.disabled = true;
+  clearStatus();
+  try {
+    const colName = encodeURIComponent(state.collection.name);
+    const res = state.isNew
+      ? await api.requestJSON<SaveResult>(`/api/collections/${colName}/entries`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: state.slug, locales: state.data }),
+      })
+      : await api.requestJSON<SaveResult>(
+        `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/publish`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ locales: state.data }),
+        },
+      );
+
+    state.isNew = false;
+    state.hasDraft = false;
+    updateBadgesAndActions();
+    const parts: string[] = ["Published."];
+    if (res.commit) parts.push(`Commit: ${res.commit}`);
+    if (res.pushed) parts.push("Pushed");
+    if (res.pushError) parts.push(`Push failed: ${res.pushError}`);
+    if (res.build?.ran) {
+      parts.push(
+        res.build.ok
+          ? `Build OK (${res.build.durationMs}ms)`
+          : `Build FAILED (${res.build.durationMs}ms)\n${res.build.output ?? ""}`,
+      );
+    }
+    const kind: StatusKind = res.build?.ran && !res.build.ok ? "err" : "ok";
+    showStatus(parts.join(" · "), kind);
+
+    const entries = await api.requestJSON<readonly EntrySummary[]>(
+      `/api/collections/${colName}/entries`,
+    );
+    renderEntries(entries);
+  } catch (err) {
+    showStatus(`Publish failed: ${errorMessage(err)}`, "err");
+  } finally {
+    els.saveBtn.disabled = false;
+  }
+}
+
+els.magicForm.addEventListener("submit", (e) => {
+  void requestMagicLink(e);
+});
+els.passkeyLoginBtn.addEventListener("click", () => {
+  void loginWithPasskey();
+});
+els.addPasskeyBtn.addEventListener("click", () => {
+  void registerPasskey();
+});
+els.logoutBtn.addEventListener("click", () => {
+  void logout();
+});
+els.saveDraftBtn.addEventListener("click", () => {
+  void saveDraft();
+});
+els.previewDraftBtn.addEventListener("click", () => {
+  void previewDraft();
+});
+els.discardDraftBtn.addEventListener("click", () => {
+  void discardDraft();
+});
+els.saveBtn.addEventListener("click", () => {
+  void publishCurrent();
+});
+els.newEntryBtn.addEventListener("click", startNewEntry);
+
+void init();

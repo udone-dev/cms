@@ -2,11 +2,15 @@
 package schema
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
 	"go.yaml.in/yaml/v3"
 )
+
+// ErrValidation is returned when entry data fails schema validation.
+var ErrValidation = errors.New("schema: validation failed")
 
 // Schema is the normalized intermediate representation of a CMS configuration.
 type Schema struct {
@@ -81,7 +85,7 @@ func ValidateEntry(col *Collection, data map[string]any) error {
 		}
 		val, ok := data[field.Name]
 		if !ok || isEmptyValue(val) {
-			return fmt.Errorf("missing required field %q in collection %q", field.Name, col.Name)
+			return fmt.Errorf("%w: missing required field %q in collection %q", ErrValidation, field.Name, col.Name)
 		}
 	}
 	return nil

@@ -37,9 +37,17 @@ func ParseDocument(raw []byte) (map[string]any, string, error) {
 			return nil, "", fmt.Errorf("parse front matter yaml: %w", err)
 		}
 	}
-	fields = normalizeValue(fields).(map[string]any)
+	fields = normalizeMap(fields)
 	body := strings.TrimSpace(rest[bodyStart:])
 	return fields, body, nil
+}
+
+func normalizeMap(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for k, val := range in {
+		out[k] = normalizeValue(val)
+	}
+	return out
 }
 
 // normalizeValue recursively converts yaml.v3 time.Time values to ISO date/datetime
@@ -52,11 +60,7 @@ func normalizeValue(v any) any {
 		}
 		return x.Format(time.RFC3339)
 	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, val := range x {
-			out[k] = normalizeValue(val)
-		}
-		return out
+		return normalizeMap(x)
 	case []any:
 		out := make([]any, len(x))
 		for i, item := range x {

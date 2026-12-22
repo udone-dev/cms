@@ -65,11 +65,96 @@ func testSchema() *schema.Schema {
 	}
 }
 
-func TestLocalGitStore_LifecycleAndErrors(t *testing.T) {
+func seedCompanyEntry(tb testing.TB, dir string) {
+	tb.Helper()
+	require.NoError(tb, os.MkdirAll(filepath.Join(dir, "src/content/company/ja"), 0o755))
+	require.NoError(tb, os.MkdirAll(filepath.Join(dir, "src/content/company/en"), 0o755))
+	require.NoError(tb, os.WriteFile(
+		filepath.Join(dir, "src/content/company/ja/index.md"),
+		[]byte("---\ntitle: 株式会社FOALK\n---\n\n本文\n"),
+		0o644,
+	))
+	require.NoError(tb, os.WriteFile(
+		filepath.Join(dir, "src/content/company/en/index.md"),
+		[]byte("---\ntitle: FOALK, Inc.\n---\n\nBody\n"),
+		0o644,
+	))
+}
+
+func TestLocalGitStore_ListEntries(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	dir := testGitRepo(t)
+	seedCompanyEntry(t, dir)
+
+	s, err := NewLocalGitStore(Options{RootDir: dir, Schema: testSchema()})
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, s.Close()) }()
+
+	list, err := s.ListEntries(ctx, "company")
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "index", list[0].Slug)
+	assert.Equal(t, "株式会社FOALK", list[0].Summary)
+	assert.Equal(t, []string{"ja", "en"}, list[0].Locales)
+}
+
+func TestLocalGitStore_GetEntry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	dir := testGitRepo(t)
+	seedCompanyEntry(t, dir)
+
+	s, err := NewLocalGitStore(Options{RootDir: dir, Schema: testSchema()})
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, s.Close()) }()
+
+	tests := map[string]struct {
+		collection string
+		slug       string
+		wantErr    error
+		wantTitle  string
+	}{
+		"existing entry": {
+			collection: "company",
+			slug:       "index",
+			wantTitle:  "株式会社FOALK",
+		},
+		"missing entry": {
+			collection: "company",
+			slug:       "missing",
+			wantErr:    ErrNotFound,
+		},
+		"invalid slug": {
+			collection: "company",
+			slug:       "../secret",
+			wantErr:    ErrInvalidSlug,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			entry, err := s.GetEntry(ctx, tt.collection, tt.slug)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantTitle, entry.Locales["ja"]["title"])
+			assert.Equal(t, "FOALK, Inc.", entry.Locales["en"]["title"])
+		})
+	}
+}
+
+func TestLocalGitStore_SaveEntry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
 	dir := testGitRepo(t)
+	seedCompanyEntry(t, dir)
+
 	s, err := NewLocalGitStore(Options{
 		RootDir:    dir,
 		Schema:     testSchema(),
@@ -79,53 +164,106 @@ func TestLocalGitStore_LifecycleAndErrors(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, s.Close()) }()
 
-	// Seed company ja/en entries.
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "src/content/company/ja"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, "src/content/company/en"), 0o755))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(dir, "src/content/company/ja/index.md"),
-		[]byte("---\ntitle: 株式会社FOALK\n---\n\n本文\n"),
-		0o644,
-	))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(dir, "src/content/company/en/index.md"),
-		[]byte("---\ntitle: FOALK, Inc.\n---\n\nBody\n"),
-		0o644,
-	))
+	tests := map[string]struct {
+		collection string
+		slug       string
+		locales    map[string]map[string]any
+		create     bool
+		wantErr    error
+		wantBuild  bool
+	}{
+		"update commits and runs build hook": {
+			collection: "company",
+			slug:       "index",
+			locales: map[string]map[string]any{
+				"ja": {"title": "株式会社FOALK（更新）", "body": "本文"},
+				"en": {"title": "FOALK, Inc.", "body": "Body"},
+			},
+			create:    false,
+			wantBuild: true,
+		},
+		"create disallowed": {
+			collection: "company",
+			slug:       "other",
+			locales:    map[string]map[string]any{"ja": {"title": "x"}},
+			create:     true,
+			wantErr:    ErrNotAllowed,
+		},
+		"missing required field": {
+			collection: "company",
+			slug:       "index",
+			locales:    map[string]map[string]any{"ja": {"body": "only body"}},
+			create:     false,
+			wantErr:    schema.ErrValidation,
+		},
+		"invalid slug": {
+			collection: "company",
+			slug:       "../bad",
+			locales:    map[string]map[string]any{"ja": {"title": "x"}},
+			create:     false,
+			wantErr:    ErrInvalidSlug,
+		},
+	}
 
-	// ListEntries
-	list, err := s.ListEntries(ctx, "company")
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	assert.Equal(t, "index", list[0].Slug)
-	assert.Equal(t, "株式会社FOALK", list[0].Summary)
-	assert.Equal(t, []string{"ja", "en"}, list[0].Locales)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			res, err := s.SaveEntry(ctx, tt.collection, tt.slug, tt.locales, tt.create)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotEmpty(t, res.Commit)
+			assert.Equal(t, tt.wantBuild, res.Build.Ran)
+			assert.True(t, res.Build.OK)
+			assert.Contains(t, res.Build.Output, "build-ok")
+		})
+	}
+}
 
-	// GetEntry
-	entry, err := s.GetEntry(ctx, "company", "index")
-	require.NoError(t, err)
-	assert.Equal(t, "株式会社FOALK", entry.Locales["ja"]["title"])
-	assert.Equal(t, "FOALK, Inc.", entry.Locales["en"]["title"])
+func TestLocalGitStore_SaveMedia(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 
-	// SaveEntry commits and runs build hook.
-	entry.Locales["ja"]["title"] = "株式会社FOALK（更新）"
-	res, err := s.SaveEntry(ctx, "company", "index", entry.Locales, false)
-	require.NoError(t, err)
-	assert.NotEmpty(t, res.Commit)
-	assert.True(t, res.Build.Ran)
-	assert.True(t, res.Build.OK)
-	assert.Contains(t, res.Build.Output, "build-ok")
+	tests := map[string]struct {
+		mediaFolder string
+		filename    string
+		wantURL     string
+		wantErr     error
+	}{
+		"normal upload": {
+			mediaFolder: "src/content/uploads",
+			filename:    "logo.png",
+			wantURL:     "/uploads/logo.png",
+		},
+		"path traversal sanitized": {
+			mediaFolder: "src/content/uploads",
+			filename:    `..\..\my photo.png`,
+			wantURL:     "/uploads/my-photo.png",
+		},
+		"media folder unset": {
+			mediaFolder: "",
+			filename:    "logo.png",
+			wantErr:     ErrNotAllowed,
+		},
+	}
 
-	// Create rejected when collection disallows it.
-	_, err = s.SaveEntry(ctx, "company", "other", map[string]map[string]any{"ja": {"title": "x"}}, true)
-	assert.ErrorIs(t, err, ErrNotAllowed)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			dir := testGitRepo(t)
+			sch := testSchema()
+			sch.MediaFolder = tt.mediaFolder
+			s, err := NewLocalGitStore(Options{RootDir: dir, Schema: sch, AutoCommit: true})
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, s.Close()) }()
 
-	// Invalid slug rejected.
-	_, err = s.GetEntry(ctx, "company", "../secret")
-	assert.ErrorIs(t, err, ErrInvalidSlug)
-
-	// SaveMedia sanitizes filename and returns public URL.
-	pubURL, err := s.SaveMedia(ctx, `..\..\my photo.png`, []byte("pngdata"))
-	require.NoError(t, err)
-	assert.Equal(t, "/uploads/my-photo.png", pubURL)
+			got, err := s.SaveMedia(ctx, tt.filename, []byte("pngdata"))
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantURL, got)
+		})
+	}
 }

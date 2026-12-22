@@ -4,6 +4,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver (no CGO required).
@@ -75,18 +76,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	for _, p := range pragmas {
 		if _, err := conn.ExecContext(ctx, p); err != nil {
-			if closeErr := conn.Close(); closeErr != nil {
-				return nil, fmt.Errorf("db: exec %q: %w (close: %v)", p, err, closeErr)
-			}
-			return nil, fmt.Errorf("db: exec %q: %w", p, err)
+			return nil, errors.Join(fmt.Errorf("db: exec %q: %w", p, err), conn.Close())
 		}
 	}
 
 	if err := migrate(ctx, conn); err != nil {
-		if closeErr := conn.Close(); closeErr != nil {
-			return nil, fmt.Errorf("%w (close: %v)", err, closeErr)
-		}
-		return nil, err
+		return nil, errors.Join(err, conn.Close())
 	}
 	return conn, nil
 }

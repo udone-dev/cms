@@ -152,7 +152,10 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, challengeID string, r 
 		}
 	}
 
-	if credJSON, mErr := json.Marshal(cred); mErr == nil {
+	credJSON, mErr := json.Marshal(cred)
+	if mErr != nil {
+		s.logger.Warn("marshal passkey credential failed", "err", mErr)
+	} else {
 		if _, uErr := s.db.ExecContext(ctx,
 			`UPDATE passkeys SET data_json = ? WHERE credential_id = ?`,
 			string(credJSON), cred.ID,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -57,10 +58,14 @@ func TestLocalGitStore_PreviewDraftIsolated(t *testing.T) {
 	liveFile := filepath.Join(jaDir, "index.md")
 	require.NoError(t, os.WriteFile(liveFile, []byte("---\ntitle: LIVE\n---\n\nLive body.\n"), 0o644))
 
+	buildCmd := `mkdir -p dist && cp src/content/company/ja/index.md dist/index.html`
+	if runtime.GOOS == "windows" {
+		buildCmd = `New-Item -ItemType Directory -Force dist | Out-Null; Copy-Item src/content/company/ja/index.md dist/index.html`
+	}
 	s, err := NewLocalGitStore(Options{
 		RootDir:         root,
 		Schema:          testSchema(),
-		BuildCmd:        `New-Item -ItemType Directory -Force dist | Out-Null; Copy-Item src/content/company/ja/index.md dist/index.html`,
+		BuildCmd:        buildCmd,
 		DraftPreviewDir: previewDir,
 		DistRelDir:      "dist",
 	})

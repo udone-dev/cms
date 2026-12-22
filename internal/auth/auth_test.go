@@ -42,36 +42,141 @@ func extractToken(tb testing.TB, rawLink string) string {
 	return tok
 }
 
-func TestService_MagicLinkFlow(t *testing.T) {
+func TestService_EnsureUser(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	svc, _, _ := testAuthService(t)
+	user, err := svc.EnsureUser(ctx, "Editor@FOALK.co.jp", "admin")
+	require.NoError(t, err)
+	assert.Equal(t, "editor@foalk.co.jp", user.Email)
+	assert.Equal(t, "admin", user.Role)
+
+	// Calling again returns the existing user without duplicating.
+	same, err := svc.EnsureUser(ctx, "editor@foalk.co.jp", "editor")
+	require.NoError(t, err)
+	assert.Equal(t, user.ID, same.ID)
+}
+
+func TestService_RequestMagicLink(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tests := map[string]struct {
+		email    string
+		preCount int
+		wantSent int
+		wantErr  error
+	}{
+		"known user sends magic link": {
+			email:    "editor@foalk.co.jp",
+			wantSent: 1,
+		},
+		"unknown user succeeds silently": {
+			email:    "unknown@example.com",
+			wantSent: 0,
+		},
+		"rate limit exceeded": {
+			email:    "editor@foalk.co.jp",
+			preCount: rateLimitMax,
+			wantErr:  ErrRateLimited,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			svc, mailer, _ := testAuthService(t)
+			_, err := svc.EnsureUser(ctx, "editor@foalk.co.jp", "editor")
+			require.NoError(t, err)
+
+			for range tt.preCount {
+				require.NoError(t, svc.RequestMagicLink(ctx, tt.email))
+			}
+
+			err = svc.RequestMagicLink(ctx, tt.email)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Len(t, mailer.messages(), tt.wantSent)
+		})
+	}
+}
+
+func TestService_VerifyMagicLink(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tests := map[string]struct {
+		setup   func(t *testing.T, svc *Service, mailer *fakeMailer, now *time.Time) string
+		wantErr error
+	}{
+		"valid token": {
+			setup: func(t *testing.T, svc *Service, mailer *fakeMailer, _ *time.Time) string {
+				require.NoError(t, svc.RequestMagicLink(ctx, "a@foalk.co.jp"))
+				return extractToken(t, mailer.messages()[0].link)
+			},
+		},
+		"empty token": {
+			setup:   func(*testing.T, *Service, *fakeMailer, *time.Time) string { return "" },
+			wantErr: ErrInvalidToken,
+		},
+		"unknown token": {
+			setup:   func(*testing.T, *Service, *fakeMailer, *time.Time) string { return "does-not-exist" },
+			wantErr: ErrInvalidToken,
+		},
+		"expired token": {
+			setup: func(t *testing.T, svc *Service, mailer *fakeMailer, now *time.Time) string {
+				require.NoError(t, svc.RequestMagicLink(ctx, "a@foalk.co.jp"))
+				tok := extractToken(t, mailer.messages()[0].link)
+				*now = now.Add(16 * time.Minute)
+				return tok
+			},
+			wantErr: ErrInvalidToken,
+		},
+		"reused token": {
+			setup: func(t *testing.T, svc *Service, mailer *fakeMailer, _ *time.Time) string {
+				require.NoError(t, svc.RequestMagicLink(ctx, "a@foalk.co.jp"))
+				tok := extractToken(t, mailer.messages()[0].link)
+				_, _, err := svc.VerifyMagicLink(ctx, tok)
+				require.NoError(t, err)
+				return tok
+			},
+			wantErr: ErrInvalidToken,
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			svc, mailer, now := testAuthService(t)
+			user, err := svc.EnsureUser(ctx, "a@foalk.co.jp", "editor")
+			require.NoError(t, err)
+
+			tok := tt.setup(t, svc, mailer, now)
+			sess, gotUser, err := svc.VerifyMagicLink(ctx, tok)
+			if tt.wantErr != nil {
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotEmpty(t, sess)
+			assert.Equal(t, user.ID, gotUser.ID)
+		})
+	}
+}
+
+func TestService_AuthenticateSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	svc, mailer, _ := testAuthService(t)
-	user, err := svc.EnsureUser(ctx, "Editor@FOALK.co.jp", "admin")
+	user, err := svc.EnsureUser(ctx, "s@foalk.co.jp", "admin")
 	require.NoError(t, err)
-	assert.Equal(t, "editor@foalk.co.jp", user.Email)
-
-	// Unknown email returns nil and sends no mail.
-	require.NoError(t, svc.RequestMagicLink(ctx, "unknown@example.com"))
-	assert.Empty(t, mailer.messages())
-
-	// Known email receives a magic link.
-	require.NoError(t, svc.RequestMagicLink(ctx, "editor@foalk.co.jp"))
-	msgs := mailer.messages()
-	require.Len(t, msgs, 1)
-	tok := extractToken(t, msgs[0].link)
-
-	// Verify creates a session.
-	sess, gotUser, err := svc.VerifyMagicLink(ctx, tok)
+	require.NoError(t, svc.RequestMagicLink(ctx, "s@foalk.co.jp"))
+	sess, _, err := svc.VerifyMagicLink(ctx, extractToken(t, mailer.messages()[0].link))
 	require.NoError(t, err)
-	assert.Equal(t, user.ID, gotUser.ID)
-	assert.NotEmpty(t, sess)
 
-	// Reusing the same magic link fails.
-	_, _, err = svc.VerifyMagicLink(ctx, tok)
-	assert.ErrorIs(t, err, ErrInvalidToken)
-
-	// Session authenticates and revokes cleanly.
 	authed, err := svc.AuthenticateSession(ctx, sess)
 	require.NoError(t, err)
 	assert.Equal(t, user.Email, authed.Email)
@@ -81,30 +186,7 @@ func TestService_MagicLinkFlow(t *testing.T) {
 	assert.ErrorIs(t, err, ErrUnauthorized)
 }
 
-func TestService_MagicLinkExpiryAndRateLimit(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	svc, mailer, now := testAuthService(t)
-	_, err := svc.EnsureUser(ctx, "a@foalk.co.jp", "editor")
-	require.NoError(t, err)
-
-	// Issue one link and let it expire.
-	require.NoError(t, svc.RequestMagicLink(ctx, "a@foalk.co.jp"))
-	tok := extractToken(t, mailer.messages()[0].link)
-	*now = now.Add(16 * time.Minute)
-	_, _, err = svc.VerifyMagicLink(ctx, tok)
-	assert.ErrorIs(t, err, ErrInvalidToken)
-
-	// Rate limit after 5 requests within 15 minutes.
-	for range rateLimitMax {
-		require.NoError(t, svc.RequestMagicLink(ctx, "a@foalk.co.jp"))
-	}
-	err = svc.RequestMagicLink(ctx, "a@foalk.co.jp")
-	assert.ErrorIs(t, err, ErrRateLimited)
-}
-
-func TestService_PasskeyBeginChallenges(t *testing.T) {
+func TestService_BeginPasskeyRegistration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -117,12 +199,18 @@ func TestService_PasskeyBeginChallenges(t *testing.T) {
 	assert.NotEmpty(t, regID)
 	assert.NotEmpty(t, regOpts.Response.Challenge)
 
+	count, err := svc.PasskeyCount(ctx, user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+}
+
+func TestService_BeginPasskeyLogin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	svc, _, _ := testAuthService(t)
 	loginID, loginOpts, err := svc.BeginPasskeyLogin(ctx, "")
 	require.NoError(t, err)
 	assert.NotEmpty(t, loginID)
 	assert.NotEmpty(t, loginOpts.Response.Challenge)
-
-	count, err := svc.PasskeyCount(ctx, user.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 0, count)
 }

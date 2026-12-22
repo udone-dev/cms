@@ -24,7 +24,7 @@ func testServerSchema() *schema.Schema {
 	}
 }
 
-func TestServer_Endpoints(t *testing.T) {
+func TestNew_ContentEndpoints(t *testing.T) {
 	tests := map[string]struct {
 		store      *fakeStore
 		method     string
@@ -71,6 +71,14 @@ func TestServer_Endpoints(t *testing.T) {
 			wantStatus: http.StatusForbidden,
 			wantSubstr: "not allowed",
 		},
+		"validation error maps to 400": {
+			store:      &fakeStore{err: schema.ErrValidation},
+			method:     http.MethodPut,
+			target:     "/api/collections/company/entries/index",
+			body:       `{"locales":{"ja":{}}}`,
+			wantStatus: http.StatusBadRequest,
+			wantSubstr: "validation failed",
+		},
 		"update entry": {
 			store: &fakeStore{
 				saveResult: &store.SaveResult{
@@ -112,50 +120,95 @@ func TestServer_Endpoints(t *testing.T) {
 	}
 }
 
-func TestServer_AuthAndCSRF(t *testing.T) {
-	fa := &fakeAuth{
-		user:  &auth.User{ID: "u1", Email: "daichi@foalk.co.jp", Role: "admin"},
-		token: "valid-sess",
+func TestNew_AuthAndCSRF(t *testing.T) {
+	tests := map[string]struct {
+		role       string
+		method     string
+		target     string
+		body       string
+		withCookie bool
+		withCSRF   bool
+		wantStatus int
+		wantSubstr string
+	}{
+		"unauthenticated schema returns 401": {
+			role:       "admin",
+			method:     http.MethodGet,
+			target:     "/api/schema",
+			wantStatus: http.StatusUnauthorized,
+			wantSubstr: "unauthorized",
+		},
+		"missing csrf header returns 403": {
+			role:       "admin",
+			method:     http.MethodPost,
+			target:     "/api/auth/magic-link",
+			body:       `{"email":"daichi@foalk.co.jp"}`,
+			wantStatus: http.StatusForbidden,
+			wantSubstr: "csrf",
+		},
+		"non-admin invite returns 403": {
+			role:       "editor",
+			method:     http.MethodPost,
+			target:     "/api/auth/users",
+			body:       `{"email":"new@foalk.co.jp"}`,
+			withCookie: true,
+			withCSRF:   true,
+			wantStatus: http.StatusForbidden,
+			wantSubstr: "admin role required",
+		},
+		"authenticated draft save succeeds": {
+			role:       "admin",
+			method:     http.MethodPut,
+			target:     "/api/collections/company/entries/index/draft",
+			body:       `{"locales":{"ja":{"title":"Draft"}}}`,
+			withCookie: true,
+			withCSRF:   true,
+			wantStatus: http.StatusOK,
+			wantSubstr: `"Draft"`,
+		},
+		"authenticated publish succeeds": {
+			role:       "admin",
+			method:     http.MethodPost,
+			target:     "/api/collections/company/entries/index/publish",
+			body:       `{"locales":{"ja":{"title":"Published"}}}`,
+			withCookie: true,
+			withCSRF:   true,
+			wantStatus: http.StatusOK,
+			wantSubstr: `"Published"`,
+		},
 	}
-	h, err := New(Config{
-		Schema: testServerSchema(),
-		Store:  &fakeStore{},
-		Drafts: &fakeDraftStore{},
-		Auth:   fa,
-	})
-	require.NoError(t, err)
 
-	// Unauthenticated schema request returns 401.
-	req := httptest.NewRequest(http.MethodGet, "/api/schema", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fa := &fakeAuth{
+				user:  &auth.User{ID: "u1", Email: "daichi@foalk.co.jp", Role: tt.role},
+				token: "valid-sess",
+			}
+			h, err := New(Config{
+				Schema: testServerSchema(),
+				Store:  &fakeStore{},
+				Drafts: &fakeDraftStore{},
+				Auth:   fa,
+			})
+			require.NoError(t, err)
 
-	// Mutating request without CSRF header returns 403.
-	req = httptest.NewRequest(http.MethodPost, "/api/auth/magic-link", bytes.NewBufferString(`{"email":"daichi@foalk.co.jp"}`))
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusForbidden, rec.Code)
+			req := httptest.NewRequest(tt.method, tt.target, bytes.NewBufferString(tt.body))
+			if tt.withCSRF {
+				req.Header.Set(csrfHeaderName, csrfHeaderValue)
+			}
+			if tt.withCookie {
+				req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "valid-sess"})
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
 
-	// Authenticated draft save with CSRF header succeeds.
-	req = httptest.NewRequest(http.MethodPut, "/api/collections/company/entries/index/draft", bytes.NewBufferString(`{"locales":{"ja":{"title":"Draft"}}}`))
-	req.Header.Set(csrfHeaderName, csrfHeaderValue)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "valid-sess"})
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `"Draft"`)
-
-	// Publish clears draft and returns commit/build result.
-	req = httptest.NewRequest(http.MethodPost, "/api/collections/company/entries/index/publish", nil)
-	req.Header.Set(csrfHeaderName, csrfHeaderValue)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "valid-sess"})
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, tt.wantStatus, rec.Code)
+			assert.Contains(t, rec.Body.String(), tt.wantSubstr)
+		})
+	}
 }
 
-func TestServer_UploadMedia(t *testing.T) {
+func TestNew_UploadMedia(t *testing.T) {
 	h, err := New(Config{
 		Schema: testServerSchema(),
 		Store:  &fakeStore{mediaURL: "/uploads/logo.png"},

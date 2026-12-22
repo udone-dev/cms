@@ -1,0 +1,143 @@
+import type { Collection, Schema } from "./types.ts";
+
+export interface TransportResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly text: string;
+}
+
+export interface Transport {
+  request(url: string, init: RequestInit): Promise<TransportResponse>;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export class FetchTransport implements Transport {
+  async request(url: string, init: RequestInit): Promise<TransportResponse> {
+    const res = await fetch(url, init);
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, text };
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export class ApiClient {
+  readonly #transport: Transport;
+
+  constructor(transport: Transport = new FetchTransport()) {
+    this.#transport = transport;
+  }
+
+  async requestJSON<T>(url: string, init: RequestInit = {}): Promise<T> {
+    const method = (init.method ?? "GET").toUpperCase();
+    const headers = new Headers(init.headers);
+    if (method !== "GET" && method !== "HEAD") {
+      headers.set("X-Requested-With", "udone-cms");
+    }
+
+    const res = await this.#transport.request(url, { ...init, headers });
+    let parsed: unknown = null;
+    if (res.text !== "") {
+      try {
+        parsed = JSON.parse(res.text);
+      } catch {
+        // reason: non-JSON responses (such as plain-text proxy errors) fall back to raw text.
+        parsed = null;
+      }
+    }
+
+    if (!res.ok) {
+      const apiMsg = isRecord(parsed) && typeof parsed.error === "string"
+        ? parsed.error
+        : res.text || `HTTP ${res.status}`;
+      throw new ApiError(apiMsg, res.status);
+    }
+    return parsed as T;
+  }
+}
+
+export function base64urlToBytes(b64url: string): Uint8Array<ArrayBuffer> {
+  const padded = b64url
+    .replaceAll("-", "+")
+    .replaceAll("_", "/")
+    .padEnd(Math.ceil(b64url.length / 4) * 4, "=");
+  const bin = atob(padded);
+  const buffer = new ArrayBuffer(bin.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function bytesToBase64url(buf: ArrayBuffer | Uint8Array): string {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    const code = bytes[i];
+    if (code !== undefined) {
+      bin += String.fromCharCode(code);
+    }
+  }
+  return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+export function renderSummaryTemplate(
+  tmpl: string | undefined,
+  obj: Readonly<Record<string, unknown>>,
+  fallback: string,
+): string {
+  if (!tmpl) return fallback;
+  const out = tmpl.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
+    const val = obj[key];
+    return val === undefined || val === null ? "" : String(val);
+  }).trim();
+  return out || fallback;
+}
+
+export function escapeHtml(str: string): string {
+  return str.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+export function renderMarkdownPreview(md: string): string {
+  const escaped = escapeHtml(md);
+  return escaped
+    .replace(/^### (.+)$/gm, "<h3>$1</h3>")
+    .replace(/^## (.+)$/gm, "<h2>$1</h2>")
+    .replace(/^# (.+)$/gm, "<h1>$1</h1>")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(
+      /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener">$1</a>',
+    )
+    .replace(/\n\n+/g, "</p><p>")
+    .replace(/^/, "<p>")
+    .replace(/$/, "</p>");
+}
+
+export function getCollectionLocales(col: Collection, schema: Schema): readonly string[] {
+  const locales = schema.i18n?.locales;
+  if (col.i18n && locales && locales.length > 0) {
+    const first = locales[0] ?? "default";
+    const def = schema.i18n?.defaultLocale || first;
+    return [def, ...locales.filter((loc) => loc !== def)];
+  }
+  return ["default"];
+}
+
+export function normalizeDateInput(value: unknown, dateOnly: boolean): string {
+  if (typeof value !== "string") return "";
+  if (!dateOnly) return value;
+  return value.trim().replaceAll(".", "-").replaceAll("/", "-").slice(0, 10);
+}

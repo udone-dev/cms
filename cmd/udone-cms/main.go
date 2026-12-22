@@ -25,6 +25,18 @@ import (
 	"github.com/udone-dev/cms/internal/store"
 )
 
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (ew *errWriter) printf(format string, args ...any) {
+	if ew.err != nil {
+		return
+	}
+	_, ew.err = fmt.Fprintf(ew.w, format, args...)
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -215,22 +227,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		close(errCh)
 	}()
 
-	fmt.Fprintf(stdout, "udone-cms listening on %s/\n", originURL)
-	fmt.Fprintf(stdout, "  root:   %s\n", absRoot)
-	fmt.Fprintf(stdout, "  config: %s\n", cfgPath)
-	fmt.Fprintf(stdout, "  auth:   %v\n", authOn)
+	ew := &errWriter{w: stdout}
+	ew.printf("udone-cms listening on %s/\n", originURL)
+	ew.printf("  root:   %s\n", absRoot)
+	ew.printf("  config: %s\n", cfgPath)
+	ew.printf("  auth:   %v\n", authOn)
 	if distDir != "" {
-		fmt.Fprintf(stdout, "  preview: %s/preview/\n", originURL)
+		ew.printf("  preview: %s/preview/\n", originURL)
 	}
 	if draftPreviewDir != "" {
-		fmt.Fprintf(stdout, "  draft:   %s/draft-preview/\n", originURL)
+		ew.printf("  draft:   %s/draft-preview/\n", originURL)
+	}
+	if ew.err != nil {
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return errors.Join(fmt.Errorf("write startup banner: %w", ew.err), srv.Shutdown(shutdownCtx))
 	}
 
 	select {
 	case err := <-errCh:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}

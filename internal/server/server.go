@@ -642,7 +642,7 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	case errors.Is(err, auth.ErrRateLimited):
 		h.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
-	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, store.ErrInvalidSlug):
+	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, store.ErrInvalidSlug), errors.Is(err, schema.ErrValidation):
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotFound):
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
@@ -650,7 +650,7 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	default:
 		h.logger.Error("request failed", "err", err)
-		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
 	}
 }
 
