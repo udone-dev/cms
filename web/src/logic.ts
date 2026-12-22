@@ -111,19 +111,45 @@ export function escapeHtml(str: string): string {
 }
 
 export function renderMarkdownPreview(md: string): string {
-  const escaped = escapeHtml(md);
-  return escaped
-    .replace(/^### (.+)$/gm, "<h3>$1</h3>")
-    .replace(/^## (.+)$/gm, "<h2>$1</h2>")
-    .replace(/^# (.+)$/gm, "<h1>$1</h1>")
-    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+  const escaped = escapeHtml(md).replaceAll("\r\n", "\n");
+  const blocks = escaped.split(/\n{2,}/);
+  return blocks
+    .map((rawBlock) => {
+      const block = rawBlock.trim();
+      if (block === "") return "";
+      const lines = block.split("\n");
+      if (lines.every((l) => l.startsWith("- "))) {
+        const items = lines.map((l) => `<li>${formatInlineMarkdown(l.slice(2))}</li>`).join("");
+        return `<ul>${items}</ul>`;
+      }
+      if (lines.every((l) => l.startsWith("&gt; "))) {
+        const inner = lines.map((l) => formatInlineMarkdown(l.slice(5))).join("<br>");
+        return `<blockquote>${inner}</blockquote>`;
+      }
+      if (lines.length === 1) {
+        if (block.startsWith("### ")) return `<h3>${formatInlineMarkdown(block.slice(4))}</h3>`;
+        if (block.startsWith("## ")) return `<h2>${formatInlineMarkdown(block.slice(3))}</h2>`;
+        if (block.startsWith("# ")) return `<h1>${formatInlineMarkdown(block.slice(2))}</h1>`;
+      }
+      return `<p>${lines.map(formatInlineMarkdown).join("<br>")}</p>`;
+    })
+    .filter((b) => b !== "")
+    .join("");
+}
+
+function formatInlineMarkdown(text: string): string {
+  return text
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(
+      /!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g,
+      '<img src="$2" alt="$1" />',
+    )
     .replace(
       /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener">$1</a>',
     )
-    .replace(/\n\n+/g, "</p><p>")
-    .replace(/^/, "<p>")
-    .replace(/$/, "</p>");
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>");
 }
 
 export function getCollectionLocales(col: Collection, schema: Schema): readonly string[] {
@@ -172,6 +198,29 @@ export function insertAtCursor(
     value: text.slice(0, safeStart) + snippet + text.slice(safeEnd),
     cursor: safeStart + snippet.length,
   };
+}
+
+export function wrapSelection(
+  text: string,
+  start: number,
+  end: number,
+  before: string,
+  after: string,
+  placeholder: string,
+): TextInsertResult {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  const selected = text.slice(safeStart, safeEnd);
+  const inner = selected === "" ? placeholder : selected;
+  const wrapped = before + inner + after;
+  return {
+    value: text.slice(0, safeStart) + wrapped + text.slice(safeEnd),
+    cursor: safeStart + before.length + inner.length,
+  };
+}
+
+export function countChars(text: string): number {
+  return [...text].length;
 }
 
 export function getLocaleStatus(

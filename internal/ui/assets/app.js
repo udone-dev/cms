@@ -84,8 +84,30 @@ function escapeHtml(str) {
   return str.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 function renderMarkdownPreview(md) {
-  const escaped = escapeHtml(md);
-  return escaped.replace(/^### (.+)$/gm, "<h3>$1</h3>").replace(/^## (.+)$/gm, "<h2>$1</h2>").replace(/^# (.+)$/gm, "<h1>$1</h1>").replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\n\n+/g, "</p><p>").replace(/^/, "<p>").replace(/$/, "</p>");
+  const escaped = escapeHtml(md).replaceAll("\r\n", "\n");
+  const blocks = escaped.split(/\n{2,}/);
+  return blocks.map((rawBlock) => {
+    const block = rawBlock.trim();
+    if (block === "") return "";
+    const lines = block.split("\n");
+    if (lines.every((l) => l.startsWith("- "))) {
+      const items = lines.map((l) => `<li>${formatInlineMarkdown(l.slice(2))}</li>`).join("");
+      return `<ul>${items}</ul>`;
+    }
+    if (lines.every((l) => l.startsWith("&gt; "))) {
+      const inner = lines.map((l) => formatInlineMarkdown(l.slice(5))).join("<br>");
+      return `<blockquote>${inner}</blockquote>`;
+    }
+    if (lines.length === 1) {
+      if (block.startsWith("### ")) return `<h3>${formatInlineMarkdown(block.slice(4))}</h3>`;
+      if (block.startsWith("## ")) return `<h2>${formatInlineMarkdown(block.slice(3))}</h2>`;
+      if (block.startsWith("# ")) return `<h1>${formatInlineMarkdown(block.slice(2))}</h1>`;
+    }
+    return `<p>${lines.map(formatInlineMarkdown).join("<br>")}</p>`;
+  }).filter((b) => b !== "").join("");
+}
+function formatInlineMarkdown(text) {
+  return text.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/!\[([^\]]*)\]\(((?:https?:\/\/|\/)[^\s)]+)\)/g, '<img src="$2" alt="$1" />').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\*([^*]+)\*/g, "<em>$1</em>");
 }
 function getCollectionLocales(col, schema) {
   const locales = schema.i18n?.locales;
@@ -122,6 +144,22 @@ function insertAtCursor(text, start, end, snippet) {
     cursor: safeStart + snippet.length
   };
 }
+function wrapSelection(text, start, end, before, after, placeholder) {
+  const safeStart = Math.max(0, Math.min(start, text.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  const selected = text.slice(safeStart, safeEnd);
+  const inner = selected === "" ? placeholder : selected;
+  const wrapped = before + inner + after;
+  return {
+    value: text.slice(0, safeStart) + wrapped + text.slice(safeEnd),
+    cursor: safeStart + before.length + inner.length
+  };
+}
+function countChars(text) {
+  return [
+    ...text
+  ].length;
+}
 function getLocaleStatus(locale, published, drafted) {
   if (drafted.includes(locale)) return "draft";
   if (published.includes(locale)) return "published";
@@ -153,6 +191,7 @@ var state = {
   collection: null,
   slug: null,
   isNew: false,
+  dirty: false,
   hasDraft: false,
   draftsEnabled: false,
   draftPreviewEnabled: false,
@@ -201,6 +240,7 @@ var els = {
   entryMeta: requireElement("entry-meta"),
   workspace: requireElement("workspace"),
   topbarTitle: requireElement("topbar-title"),
+  dirtyIndicator: requireElement("dirty-indicator"),
   i18nControls: requireElement("i18n-controls"),
   localeSelect: requireElement("locale-select"),
   compareSelect: requireElement("compare-select"),
@@ -240,13 +280,35 @@ function errorMessage(err) {
 function showBanner(target, message, kind = "ok") {
   target.hidden = false;
   target.className = `status-banner ${kind}`;
-  target.textContent = message;
+  const closeBtn = el("button", {
+    type: "button",
+    class: "status-close",
+    "aria-label": "Dismiss",
+    onClick: () => {
+      target.hidden = true;
+    }
+  }, "\xD7");
+  target.replaceChildren(el("span", {
+    class: "status-content"
+  }, message), closeBtn);
 }
 function showStatus(message, kind = "ok") {
   showBanner(els.statusBanner, message, kind);
 }
 function clearStatus() {
   els.statusBanner.hidden = true;
+}
+function markDirty() {
+  state.dirty = true;
+  els.dirtyIndicator.hidden = false;
+}
+function clearDirty() {
+  state.dirty = false;
+  els.dirtyIndicator.hidden = true;
+}
+function autoResize(ta) {
+  ta.style.height = "auto";
+  ta.style.height = `${Math.max(112, ta.scrollHeight)}px`;
 }
 function isObjectRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -536,6 +598,7 @@ async function selectEntry(slug) {
   const entry = await api.requestJSON(`/api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`);
   state.slug = entry.slug;
   state.isNew = false;
+  clearDirty();
   state.hasDraft = entry.hasDraft;
   state.publishedLocales = entry.publishedLocales ?? Object.keys(entry.locales);
   state.draftLocales = entry.draftLocales ?? [];
@@ -567,6 +630,7 @@ function startNewEntry() {
   clearStatus();
   state.slug = slug.trim();
   state.isNew = true;
+  markDirty();
   state.hasDraft = false;
   state.publishedLocales = [];
   state.draftLocales = [];
@@ -707,38 +771,65 @@ function renderEditor() {
 function renderField(field, container, topLevel) {
   const label = el("label", {
     class: "field-label"
-  }, field.label || field.name, field.required ? "" : " (optional)");
+  }, field.label || field.name, field.required ? el("span", {
+    class: "req",
+    "aria-hidden": "true"
+  }, "*") : null);
   const hint = field.hint ? el("p", {
     class: "field-hint"
   }, field.hint) : null;
   const wrapperClass = topLevel ? "field" : "nested-field";
   const value = container[field.name];
   switch (field.widget) {
-    case "text":
-      return el("div", {
-        class: wrapperClass
-      }, label, el("textarea", {
+    case "text": {
+      const counter = el("span", {}, `${countChars(toStringValue(value))} chars`);
+      const textarea = el("textarea", {
         onInput: (e) => {
           const target = e.target;
           container[field.name] = target.value;
+          counter.textContent = `${countChars(target.value)} chars`;
+          autoResize(target);
+          markDirty();
         }
-      }, toStringValue(value)), hint);
+      }, toStringValue(value));
+      queueMicrotask(() => autoResize(textarea));
+      return el("div", {
+        class: wrapperClass
+      }, label, hint, textarea, el("div", {
+        class: "card-footer"
+      }, counter));
+    }
     case "markdown": {
       let mode = "edit";
       const preview = el("div", {
         class: "md-preview",
         hidden: true
       });
+      const counter = el("span", {}, `${countChars(toStringValue(value))} chars`);
       const textarea = el("textarea", {
         class: "md-area",
         onInput: (e) => {
           const target = e.target;
           container[field.name] = target.value;
+          counter.textContent = `${countChars(target.value)} chars`;
+          markDirty();
           if (mode !== "edit") {
             preview.innerHTML = renderMarkdownPreview(target.value);
           }
         }
       }, toStringValue(value));
+      const applyEdit = (before, after, placeholder) => {
+        const next = wrapSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, before, after, placeholder);
+        textarea.value = next.value;
+        textarea.focus();
+        textarea.setSelectionRange(next.cursor, next.cursor);
+        container[field.name] = next.value;
+        counter.textContent = `${countChars(next.value)} chars`;
+        markDirty();
+        if (mode !== "edit") {
+          preview.innerHTML = renderMarkdownPreview(next.value);
+        }
+      };
       const uploadInlineImage = async (file) => {
         try {
           const form = new FormData();
@@ -752,6 +843,8 @@ function renderField(field, container, topLevel) {
           textarea.value = next.value;
           textarea.setSelectionRange(next.cursor, next.cursor);
           container[field.name] = next.value;
+          counter.textContent = `${countChars(next.value)} chars`;
+          markDirty();
           if (mode !== "edit") {
             preview.innerHTML = renderMarkdownPreview(next.value);
           }
@@ -760,6 +853,47 @@ function renderField(field, container, topLevel) {
           showStatus(`Upload failed: ${errorMessage(err)}`, "err");
         }
       };
+      const inlineImageInput = el("input", {
+        type: "file",
+        accept: "image/*",
+        hidden: true,
+        onChange: (e) => {
+          const target = e.target;
+          const file = target.files?.[0];
+          if (file !== void 0) void uploadInlineImage(file);
+        }
+      });
+      const formatBar = el("div", {
+        class: "md-format-bar"
+      }, el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("## ", "", "Heading")
+      }, "H2"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("**", "**", "bold")
+      }, "B"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("*", "*", "italic")
+      }, "I"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("`", "`", "code")
+      }, "Code"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("[", "](https://)", "link")
+      }, "Link"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => applyEdit("- ", "", "Item")
+      }, "List"), el("button", {
+        type: "button",
+        class: "btn-ghost md-format-btn",
+        onClick: () => inlineImageInput.click()
+      }, "Image"), inlineImageInput);
       textarea.addEventListener("dragover", (e) => {
         e.preventDefault();
       });
@@ -802,6 +936,7 @@ function renderField(field, container, topLevel) {
         mode = nextMode;
         textarea.hidden = mode === "preview";
         preview.hidden = mode === "edit";
+        formatBar.hidden = mode === "preview";
         wrap.className = mode === "split" ? "md-editor-wrap md-split" : "md-editor-wrap";
         if (mode !== "edit") {
           preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
@@ -820,7 +955,9 @@ function renderField(field, container, topLevel) {
         class: "sidebar-row"
       }, label, el("div", {
         class: "md-toolbar"
-      }, editBtn, splitBtn, prevBtn)), wrap, hint);
+      }, editBtn, splitBtn, prevBtn)), hint, formatBar, wrap, el("div", {
+        class: "card-footer"
+      }, counter));
     }
     case "datetime": {
       const dateOnly = field.timeFormat === false;
@@ -934,30 +1071,48 @@ function renderField(field, container, topLevel) {
       const listContainer = el("div", {
         class: "list-items"
       });
+      const countBadge = el("span", {
+        class: "list-count"
+      });
       const itemTitle = (obj, idx) => {
         const fallback = toStringValue(obj.title) || toStringValue(obj.name) || toStringValue(obj.label) || `Item ${idx + 1}`;
         return renderSummaryTemplate(field.summary, obj, fallback);
       };
       const rerenderList = (openIndex = -1) => {
+        countBadge.textContent = `${items.length} ${items.length === 1 ? "item" : "items"}`;
+        if (items.length === 0) {
+          listContainer.replaceChildren(el("div", {
+            class: "list-empty"
+          }, "No items yet. Click \u201C+ Add item\u201D to create one."));
+          return;
+        }
         listContainer.replaceChildren(...items.map((obj, idx) => {
+          const isOpen = idx === openIndex;
           const body = el("div", {
             class: "list-item-body",
-            hidden: idx !== openIndex
+            hidden: !isOpen
           });
+          const chevron = el("span", {
+            class: "list-chevron"
+          }, isOpen ? "\u25BE" : "\u25B8");
           const titleSpan = el("span", {
             class: "list-item-title"
           }, itemTitle(obj, idx));
           body.append(...(field.fields ?? []).map((cf) => renderField(cf, obj, false)));
           body.addEventListener("input", () => {
             titleSpan.textContent = itemTitle(obj, idx);
+            markDirty();
           });
           const head = el("div", {
             class: "list-item-head",
             onClick: (e) => {
               if (e.target instanceof Element && e.target.closest("button")) return;
               body.hidden = !body.hidden;
+              chevron.textContent = body.hidden ? "\u25B8" : "\u25BE";
             }
-          }, titleSpan, el("div", {
+          }, el("div", {
+            class: "list-head-left"
+          }, chevron, titleSpan), el("div", {
             class: "list-item-actions"
           }, el("button", {
             type: "button",
@@ -967,6 +1122,7 @@ function renderField(field, container, topLevel) {
               if (idx === 0 || prev === void 0) return;
               items[idx - 1] = obj;
               items[idx] = prev;
+              markDirty();
               rerenderList(idx - 1);
             }
           }, "\u2191"), el("button", {
@@ -977,6 +1133,7 @@ function renderField(field, container, topLevel) {
               if (next === void 0) return;
               items[idx + 1] = obj;
               items[idx] = next;
+              markDirty();
               rerenderList(idx + 1);
             }
           }, "\u2193"), el("button", {
@@ -984,6 +1141,7 @@ function renderField(field, container, topLevel) {
             class: "btn-ghost btn-danger",
             onClick: () => {
               items.splice(idx, 1);
+              markDirty();
               rerenderList();
             }
           }, "Delete")));
@@ -997,11 +1155,14 @@ function renderField(field, container, topLevel) {
         class: wrapperClass
       }, el("div", {
         class: "sidebar-row"
-      }, label, el("button", {
+      }, el("div", {
+        class: "list-head-left"
+      }, label, countBadge), el("button", {
         type: "button",
         class: "btn-ghost",
         onClick: () => {
           items.push({});
+          markDirty();
           rerenderList(items.length - 1);
         }
       }, "+ Add item")), hint, listContainer);
@@ -1047,6 +1208,7 @@ async function saveDraft() {
       })
     });
     state.hasDraft = true;
+    clearDirty();
     if (!state.draftLocales.includes(state.activeLocale)) {
       state.draftLocales = [
         ...state.draftLocales,
@@ -1108,11 +1270,21 @@ ${res.build.output ?? ""}`, "err");
     }
     els.statusBanner.hidden = false;
     els.statusBanner.className = "status-banner ok";
-    els.statusBanner.replaceChildren(`Draft preview ready (${res.build.durationMs}ms). `, el("a", {
+    const closeBtn = el("button", {
+      type: "button",
+      class: "status-close",
+      "aria-label": "Dismiss",
+      onClick: () => {
+        els.statusBanner.hidden = true;
+      }
+    }, "\xD7");
+    els.statusBanner.replaceChildren(el("span", {
+      class: "status-content"
+    }, `Draft preview ready (${res.build.durationMs}ms). `, el("a", {
       href: targetUrl,
       target: "_blank",
       rel: "noopener"
-    }, "Open draft preview \u2197"));
+    }, "Open draft preview \u2197")), closeBtn);
   } catch (err) {
     previewWin?.close();
     showStatus(`Preview failed: ${errorMessage(err)}`, "err");
@@ -1146,6 +1318,7 @@ async function publishCurrent() {
       })
     });
     state.isNew = false;
+    clearDirty();
     state.draftLocales = state.draftLocales.filter((loc) => loc !== state.activeLocale);
     state.hasDraft = state.draftLocales.length > 0;
     if (!state.publishedLocales.includes(state.activeLocale)) {
@@ -1237,4 +1410,21 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
+els.form.addEventListener("input", () => markDirty());
+els.form.addEventListener("change", () => markDirty());
+globalThis.addEventListener("beforeunload", (e) => {
+  if (state.dirty) {
+    e.preventDefault();
+  }
+});
+globalThis.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (state.draftsEnabled && !state.isNew) {
+      void saveDraft();
+    } else {
+      void publishCurrent();
+    }
+  }
+});
 void init();

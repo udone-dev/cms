@@ -4,6 +4,7 @@ import {
   ApiError,
   base64urlToBytes,
   bytesToBase64url,
+  countChars,
   filterEntries,
   getCollectionLocales,
   getLocaleStatus,
@@ -14,6 +15,7 @@ import {
   syncDuplicateFields,
   type Transport,
   type TransportResponse,
+  wrapSelection,
 } from "./logic.ts";
 import type { Collection, EntrySummary, Field, Schema } from "./types.ts";
 
@@ -129,14 +131,20 @@ Deno.test("getCollectionLocales orders default locale first", () => {
   assertEquals(getCollectionLocales(plainCol, schema), ["default"]);
 });
 
-Deno.test("renderMarkdownPreview escapes HTML and renders basic formatting", () => {
-  const raw = "# Title\n\n<script>alert(1)</script> **bold** [site](https://foalk.co.jp)";
+Deno.test("renderMarkdownPreview escapes HTML and renders markdown blocks", () => {
+  const raw = [
+    "# Title",
+    "<script>alert(1)</script> **bold** *italic* `code` [site](https://foalk.co.jp)",
+    "![logo](/uploads/logo.png)",
+    "> Quote line",
+    "- First\n- Second",
+  ].join("\n\n");
 
   const html = renderMarkdownPreview(raw);
 
   assertEquals(
     html,
-    '<p><h1>Title</h1></p><p>&lt;script&gt;alert(1)&lt;/script&gt; <strong>bold</strong> <a href="https://foalk.co.jp" target="_blank" rel="noopener">site</a></p>',
+    '<h1>Title</h1><p>&lt;script&gt;alert(1)&lt;/script&gt; <strong>bold</strong> <em>italic</em> <code>code</code> <a href="https://foalk.co.jp" target="_blank" rel="noopener">site</a></p><p><img src="/uploads/logo.png" alt="logo" /></p><blockquote>Quote line</blockquote><ul><li>First</li><li>Second</li></ul>',
   );
 });
 
@@ -267,4 +275,37 @@ Deno.test("syncDuplicateFields copies duplicate fields without mutating inputs",
   assertEquals(synced.en?.date, "2026-12-23");
   assertEquals(synced.en?.title, "English");
   assertEquals(input.en.date, "2026-01-01");
+});
+
+Deno.test("wrapSelection wraps selection or inserts placeholder", () => {
+  const cases = [
+    {
+      text: "Hello world",
+      start: 6,
+      end: 11,
+      before: "**",
+      after: "**",
+      placeholder: "bold",
+      expected: { value: "Hello **world**", cursor: 13 },
+    },
+    {
+      text: "Hello ",
+      start: 6,
+      end: 6,
+      before: "`",
+      after: "`",
+      placeholder: "code",
+      expected: { value: "Hello `code`", cursor: 11 },
+    },
+  ] as const;
+
+  for (const c of cases) {
+    const actual = wrapSelection(c.text, c.start, c.end, c.before, c.after, c.placeholder);
+
+    assertEquals(actual, c.expected);
+  }
+});
+
+Deno.test("countChars counts Unicode code points accurately", () => {
+  assertEquals(countChars("FOALK 日本語🚀"), 10);
 });

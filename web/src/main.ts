@@ -2,6 +2,7 @@ import {
   ApiClient,
   base64urlToBytes,
   bytesToBase64url,
+  countChars,
   filterEntries,
   getCollectionLocales,
   getLocaleStatus,
@@ -10,6 +11,7 @@ import {
   renderMarkdownPreview,
   renderSummaryTemplate,
   syncDuplicateFields,
+  wrapSelection,
 } from "./logic.ts";
 import type {
   AuthMeResponse,
@@ -32,6 +34,7 @@ interface AppState {
   collection: Collection | null;
   slug: string | null;
   isNew: boolean;
+  dirty: boolean;
   hasDraft: boolean;
   draftsEnabled: boolean;
   draftPreviewEnabled: boolean;
@@ -54,6 +57,7 @@ const state: AppState = {
   collection: null,
   slug: null,
   isNew: false,
+  dirty: false,
   hasDraft: false,
   draftsEnabled: false,
   draftPreviewEnabled: false,
@@ -105,6 +109,7 @@ const els = {
   entryMeta: requireElement<HTMLElement>("entry-meta"),
   workspace: requireElement<HTMLElement>("workspace"),
   topbarTitle: requireElement<HTMLElement>("topbar-title"),
+  dirtyIndicator: requireElement<HTMLElement>("dirty-indicator"),
   i18nControls: requireElement<HTMLElement>("i18n-controls"),
   localeSelect: requireElement<HTMLSelectElement>("locale-select"),
   compareSelect: requireElement<HTMLSelectElement>("compare-select"),
@@ -154,7 +159,15 @@ function errorMessage(err: unknown): string {
 function showBanner(target: HTMLElement, message: string, kind: StatusKind = "ok"): void {
   target.hidden = false;
   target.className = `status-banner ${kind}`;
-  target.textContent = message;
+  const closeBtn = el("button", {
+    type: "button",
+    class: "status-close",
+    "aria-label": "Dismiss",
+    onClick: () => {
+      target.hidden = true;
+    },
+  }, "×");
+  target.replaceChildren(el("span", { class: "status-content" }, message), closeBtn);
 }
 
 function showStatus(message: string, kind: StatusKind = "ok"): void {
@@ -163,6 +176,21 @@ function showStatus(message: string, kind: StatusKind = "ok"): void {
 
 function clearStatus(): void {
   els.statusBanner.hidden = true;
+}
+
+function markDirty(): void {
+  state.dirty = true;
+  els.dirtyIndicator.hidden = false;
+}
+
+function clearDirty(): void {
+  state.dirty = false;
+  els.dirtyIndicator.hidden = true;
+}
+
+function autoResize(ta: HTMLTextAreaElement): void {
+  ta.style.height = "auto";
+  ta.style.height = `${Math.max(112, ta.scrollHeight)}px`;
 }
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -488,6 +516,7 @@ async function selectEntry(slug: string): Promise<void> {
   );
   state.slug = entry.slug;
   state.isNew = false;
+  clearDirty();
   state.hasDraft = entry.hasDraft;
   state.publishedLocales = entry.publishedLocales ?? Object.keys(entry.locales);
   state.draftLocales = entry.draftLocales ?? [];
@@ -527,6 +556,7 @@ function startNewEntry(): void {
   clearStatus();
   state.slug = slug.trim();
   state.isNew = true;
+  markDirty();
   state.hasDraft = false;
   state.publishedLocales = [];
   state.draftLocales = [];
@@ -702,35 +732,44 @@ function renderField(
     "label",
     { class: "field-label" },
     field.label || field.name,
-    field.required ? "" : " (optional)",
+    field.required ? el("span", { class: "req", "aria-hidden": "true" }, "*") : null,
   );
   const hint = field.hint ? el("p", { class: "field-hint" }, field.hint) : null;
   const wrapperClass = topLevel ? "field" : "nested-field";
   const value = container[field.name];
 
   switch (field.widget) {
-    case "text":
+    case "text": {
+      const counter = el("span", {}, `${countChars(toStringValue(value))} chars`);
+      const textarea = el(
+        "textarea",
+        {
+          onInput: (e) => {
+            const target = e.target as HTMLTextAreaElement;
+            container[field.name] = target.value;
+            counter.textContent = `${countChars(target.value)} chars`;
+            autoResize(target);
+            markDirty();
+          },
+        },
+        toStringValue(value),
+      );
+      queueMicrotask(() => autoResize(textarea));
       return el(
         "div",
         { class: wrapperClass },
         label,
-        el(
-          "textarea",
-          {
-            onInput: (e) => {
-              const target = e.target as HTMLTextAreaElement;
-              container[field.name] = target.value;
-            },
-          },
-          toStringValue(value),
-        ),
         hint,
+        textarea,
+        el("div", { class: "card-footer" }, counter),
       );
+    }
 
     case "markdown": {
       type MdMode = "edit" | "split" | "preview";
       let mode: MdMode = "edit";
       const preview = el("div", { class: "md-preview", hidden: true });
+      const counter = el("span", {}, `${countChars(toStringValue(value))} chars`);
       const textarea = el(
         "textarea",
         {
@@ -738,6 +777,8 @@ function renderField(
           onInput: (e) => {
             const target = e.target as HTMLTextAreaElement;
             container[field.name] = target.value;
+            counter.textContent = `${countChars(target.value)} chars`;
+            markDirty();
             if (mode !== "edit") {
               preview.innerHTML = renderMarkdownPreview(target.value);
             }
@@ -745,6 +786,26 @@ function renderField(
         },
         toStringValue(value),
       );
+
+      const applyEdit = (before: string, after: string, placeholder: string): void => {
+        const next = wrapSelection(
+          textarea.value,
+          textarea.selectionStart,
+          textarea.selectionEnd,
+          before,
+          after,
+          placeholder,
+        );
+        textarea.value = next.value;
+        textarea.focus();
+        textarea.setSelectionRange(next.cursor, next.cursor);
+        container[field.name] = next.value;
+        counter.textContent = `${countChars(next.value)} chars`;
+        markDirty();
+        if (mode !== "edit") {
+          preview.innerHTML = renderMarkdownPreview(next.value);
+        }
+      };
 
       const uploadInlineImage = async (file: File): Promise<void> => {
         try {
@@ -764,6 +825,8 @@ function renderField(
           textarea.value = next.value;
           textarea.setSelectionRange(next.cursor, next.cursor);
           container[field.name] = next.value;
+          counter.textContent = `${countChars(next.value)} chars`;
+          markDirty();
           if (mode !== "edit") {
             preview.innerHTML = renderMarkdownPreview(next.value);
           }
@@ -772,6 +835,58 @@ function renderField(
           showStatus(`Upload failed: ${errorMessage(err)}`, "err");
         }
       };
+
+      const inlineImageInput = el("input", {
+        type: "file",
+        accept: "image/*",
+        hidden: true,
+        onChange: (e) => {
+          const target = e.target as HTMLInputElement;
+          const file = target.files?.[0];
+          if (file !== undefined) void uploadInlineImage(file);
+        },
+      });
+
+      const formatBar = el(
+        "div",
+        { class: "md-format-bar" },
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("## ", "", "Heading"),
+        }, "H2"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("**", "**", "bold"),
+        }, "B"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("*", "*", "italic"),
+        }, "I"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("`", "`", "code"),
+        }, "Code"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("[", "](https://)", "link"),
+        }, "Link"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => applyEdit("- ", "", "Item"),
+        }, "List"),
+        el("button", {
+          type: "button",
+          class: "btn-ghost md-format-btn",
+          onClick: () => inlineImageInput.click(),
+        }, "Image"),
+        inlineImageInput,
+      );
 
       textarea.addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -806,6 +921,7 @@ function renderField(
         mode = nextMode;
         textarea.hidden = mode === "preview";
         preview.hidden = mode === "edit";
+        formatBar.hidden = mode === "preview";
         wrap.className = mode === "split" ? "md-editor-wrap md-split" : "md-editor-wrap";
         if (mode !== "edit") {
           preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
@@ -828,8 +944,10 @@ function renderField(
           label,
           el("div", { class: "md-toolbar" }, editBtn, splitBtn, prevBtn),
         ),
-        wrap,
         hint,
+        formatBar,
+        wrap,
+        el("div", { class: "card-footer" }, counter),
       );
     }
 
@@ -985,6 +1103,7 @@ function renderField(
         : [];
       container[field.name] = items;
       const listContainer = el("div", { class: "list-items" });
+      const countBadge = el("span", { class: "list-count" });
 
       const itemTitle = (obj: Readonly<Record<string, unknown>>, idx: number): string => {
         const fallback = toStringValue(obj.title) || toStringValue(obj.name) ||
@@ -993,14 +1112,24 @@ function renderField(
       };
 
       const rerenderList = (openIndex = -1): void => {
+        countBadge.textContent = `${items.length} ${items.length === 1 ? "item" : "items"}`;
+        if (items.length === 0) {
+          listContainer.replaceChildren(
+            el("div", { class: "list-empty" }, "No items yet. Click “+ Add item” to create one."),
+          );
+          return;
+        }
         listContainer.replaceChildren(
           ...items.map((obj, idx) => {
-            const body = el("div", { class: "list-item-body", hidden: idx !== openIndex });
+            const isOpen = idx === openIndex;
+            const body = el("div", { class: "list-item-body", hidden: !isOpen });
+            const chevron = el("span", { class: "list-chevron" }, isOpen ? "▾" : "▸");
             const titleSpan = el("span", { class: "list-item-title" }, itemTitle(obj, idx));
 
             body.append(...(field.fields ?? []).map((cf) => renderField(cf, obj, false)));
             body.addEventListener("input", () => {
               titleSpan.textContent = itemTitle(obj, idx);
+              markDirty();
             });
 
             const head = el(
@@ -1010,9 +1139,10 @@ function renderField(
                 onClick: (e) => {
                   if (e.target instanceof Element && e.target.closest("button")) return;
                   body.hidden = !body.hidden;
+                  chevron.textContent = body.hidden ? "▸" : "▾";
                 },
               },
-              titleSpan,
+              el("div", { class: "list-head-left" }, chevron, titleSpan),
               el(
                 "div",
                 { class: "list-item-actions" },
@@ -1026,6 +1156,7 @@ function renderField(
                       if (idx === 0 || prev === undefined) return;
                       items[idx - 1] = obj;
                       items[idx] = prev;
+                      markDirty();
                       rerenderList(idx - 1);
                     },
                   },
@@ -1041,6 +1172,7 @@ function renderField(
                       if (next === undefined) return;
                       items[idx + 1] = obj;
                       items[idx] = next;
+                      markDirty();
                       rerenderList(idx + 1);
                     },
                   },
@@ -1053,6 +1185,7 @@ function renderField(
                     class: "btn-ghost btn-danger",
                     onClick: () => {
                       items.splice(idx, 1);
+                      markDirty();
                       rerenderList();
                     },
                   },
@@ -1072,7 +1205,7 @@ function renderField(
         el(
           "div",
           { class: "sidebar-row" },
-          label,
+          el("div", { class: "list-head-left" }, label, countBadge),
           el(
             "button",
             {
@@ -1080,6 +1213,7 @@ function renderField(
               class: "btn-ghost",
               onClick: () => {
                 items.push({});
+                markDirty();
                 rerenderList(items.length - 1);
               },
             },
@@ -1135,6 +1269,7 @@ async function saveDraft(): Promise<void> {
       },
     );
     state.hasDraft = true;
+    clearDirty();
     if (!state.draftLocales.includes(state.activeLocale)) {
       state.draftLocales = [...state.draftLocales, state.activeLocale];
     }
@@ -1199,9 +1334,22 @@ async function previewDraft(): Promise<void> {
     }
     els.statusBanner.hidden = false;
     els.statusBanner.className = "status-banner ok";
+    const closeBtn = el("button", {
+      type: "button",
+      class: "status-close",
+      "aria-label": "Dismiss",
+      onClick: () => {
+        els.statusBanner.hidden = true;
+      },
+    }, "×");
     els.statusBanner.replaceChildren(
-      `Draft preview ready (${res.build.durationMs}ms). `,
-      el("a", { href: targetUrl, target: "_blank", rel: "noopener" }, "Open draft preview ↗"),
+      el(
+        "span",
+        { class: "status-content" },
+        `Draft preview ready (${res.build.durationMs}ms). `,
+        el("a", { href: targetUrl, target: "_blank", rel: "noopener" }, "Open draft preview ↗"),
+      ),
+      closeBtn,
     );
   } catch (err) {
     previewWin?.close();
@@ -1234,6 +1382,7 @@ async function publishCurrent(): Promise<void> {
       );
 
     state.isNew = false;
+    clearDirty();
     state.draftLocales = state.draftLocales.filter((loc) => loc !== state.activeLocale);
     state.hasDraft = state.draftLocales.length > 0;
     if (!state.publishedLocales.includes(state.activeLocale)) {
@@ -1329,5 +1478,22 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
+els.form.addEventListener("input", () => markDirty());
+els.form.addEventListener("change", () => markDirty());
+globalThis.addEventListener("beforeunload", (e) => {
+  if (state.dirty) {
+    e.preventDefault();
+  }
+});
+globalThis.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (state.draftsEnabled && !state.isNew) {
+      void saveDraft();
+    } else {
+      void publishCurrent();
+    }
+  }
+});
 
 void init();
