@@ -13,12 +13,14 @@ import {
   estimateReadingMinutes,
   extractMarkdownHeadings,
   filterEntries,
+  generateDefaultSlug,
   getCollectionLocales,
   getLocaleStatus,
   insertAtCursor,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
+  sanitizeSlugInput,
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
@@ -561,6 +563,26 @@ test("buildEntryPublicUrl formats default, localized, and custom preview paths",
   for (const c of cases) {
     assertEquals(buildEntryPublicUrl(c.base, c.col, c.slug, c.locale, c.def), c.expected);
   }
+});
+
+test("sanitizeSlugInput normalizes ASCII slugs and strips invalid chars", () => {
+  const cases = [
+    { raw: "  Hello World!! ", expected: "hello-world" },
+    { raw: "FOALK_Launch--2026", expected: "foalk_launch-2026" },
+    { raw: "日本語のみ", expected: "" },
+    { raw: "---edge---", expected: "edge" },
+  ] as const;
+
+  for (const c of cases) {
+    assertEquals(sanitizeSlugInput(c.raw), c.expected);
+  }
+});
+
+test("generateDefaultSlug formats local date with sanitized 6-char suffix", () => {
+  const d = new Date(2026, 0, 5); // 2026-01-05 local
+  assertEquals(generateDefaultSlug(d, "A1B2C3D4"), "2026-01-05-a1b2c3");
+  assertEquals(generateDefaultSlug(d, "x!y@z"), "2026-01-05-xyz");
+  assertEquals(generateDefaultSlug(d, ""), "2026-01-05");
 });
 
 test("syncDuplicateFields copies duplicate fields without mutating inputs", () => {

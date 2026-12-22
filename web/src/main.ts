@@ -10,12 +10,14 @@ import {
   estimateReadingMinutes,
   extractMarkdownHeadings,
   filterEntries,
+  generateDefaultSlug,
   getCollectionLocales,
   getLocaleStatus,
   insertAtCursor,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
+  sanitizeSlugInput,
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
@@ -581,19 +583,17 @@ async function selectEntry(slug: string): Promise<void> {
   renderEditor();
 }
 
+function randomSlugSuffix(): string {
+  const bytes = new Uint8Array(3);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 function startNewEntry(): void {
   if (!confirmDiscardUnsaved()) return;
-  const col = state.collection;
-  const promptText = col?.slug
-    ? `New entry slug (optional; leave blank to generate from "${col.slug}"):`
-    : "New entry slug (letters, numbers, -, _):";
-  const slug = prompt(promptText);
-  if (slug === null) return;
-  if (slug.trim() === "" && !col?.slug) return;
   clearStatus();
-  state.slug = slug.trim();
+  state.slug = generateDefaultSlug(new Date(), randomSlugSuffix());
   state.isNew = true;
-  markDirty();
   state.hasDraft = false;
   state.publishedLocales = [];
   state.draftLocales = [];
@@ -603,7 +603,12 @@ function startNewEntry(): void {
     ensureLocaleDoc(loc);
   }
   state.activeLocale = state.locales[0] ?? "default";
+  markDirty();
   renderEditor();
+  const firstInput = els.form.querySelector('input[type="text"], textarea');
+  if (firstInput instanceof HTMLElement) {
+    firstInput.focus();
+  }
 }
 
 function renderLocaleTabs(): void {
@@ -800,17 +805,75 @@ function copyText(text: string, btn: HTMLButtonElement): void {
 }
 
 function renderEntryMeta(col: Collection, slug: string): void {
-  const idText = slug !== "" ? `${col.name}/${slug}` : `${col.name}/(auto)`;
-  const filePath = buildEntryFilePath(col, slug, state.activeLocale, state.schema?.i18n);
+  const defaultLocale = state.schema?.i18n?.defaultLocale ?? state.locales[0];
   const baseUrl = state.schema?.siteUrl || (state.previewEnabled ? state.previewUrl : "");
-  const publicUrl = buildEntryPublicUrl(
-    baseUrl,
-    col,
-    slug,
-    state.activeLocale,
-    state.schema?.i18n?.defaultLocale ?? state.locales[0],
-  );
+  const filePath = buildEntryFilePath(col, slug, state.activeLocale, state.schema?.i18n);
+  const publicUrl = buildEntryPublicUrl(baseUrl, col, slug, state.activeLocale, defaultLocale);
 
+  if (state.isNew) {
+    const fileCode = el("code", { class: "meta-code" }, filePath);
+    const urlCode = el("code", { class: "meta-code" }, publicUrl ? `${publicUrl} (after publish)` : "");
+    const updatePreviewMeta = (nextSlug: string): void => {
+      const nextFile = buildEntryFilePath(col, nextSlug, state.activeLocale, state.schema?.i18n);
+      const nextUrl = buildEntryPublicUrl(baseUrl, col, nextSlug, state.activeLocale, defaultLocale);
+      fileCode.textContent = nextFile;
+      urlCode.textContent = nextUrl ? `${nextUrl} (after publish)` : "";
+    };
+    const slugInput = el("input", {
+      type: "text",
+      class: "meta-slug-input",
+      "aria-label": "Entry slug",
+      value: slug,
+      placeholder: "2026-12-23-a4f9c2",
+      onInput: (e) => {
+        const target = e.target as HTMLInputElement;
+        state.slug = target.value.trim();
+        updatePreviewMeta(state.slug);
+        markDirty();
+      },
+      onBlur: (e) => {
+        const target = e.target as HTMLInputElement;
+        const clean = sanitizeSlugInput(target.value) ||
+          generateDefaultSlug(new Date(), randomSlugSuffix());
+        target.value = clean;
+        state.slug = clean;
+        updatePreviewMeta(clean);
+      },
+    });
+    const newItems: HTMLElement[] = [
+      el(
+        "div",
+        { class: "meta-item" },
+        el("span", { class: "meta-key" }, "ID"),
+        el(
+          "span",
+          { class: "meta-slug-wrap" },
+          el("span", { class: "meta-slug-prefix" }, `${col.name}/`),
+          slugInput,
+        ),
+      ),
+      el(
+        "div",
+        { class: "meta-item" },
+        el("span", { class: "meta-key" }, "File"),
+        fileCode,
+      ),
+    ];
+    if (publicUrl !== null) {
+      newItems.push(
+        el(
+          "div",
+          { class: "meta-item" },
+          el("span", { class: "meta-key" }, "URL"),
+          urlCode,
+        ),
+      );
+    }
+    els.entryMeta.replaceChildren(...newItems);
+    return;
+  }
+
+  const idText = slug !== "" ? `${col.name}/${slug}` : `${col.name}/(auto)`;
   const items: HTMLElement[] = [
     el(
       "div",
@@ -848,24 +911,20 @@ function renderEntryMeta(col: Collection, slug: string): void {
         "div",
         { class: "meta-item" },
         el("span", { class: "meta-key" }, "URL"),
-        state.isNew
-          ? el("code", { class: "meta-code" }, `${publicUrl} (after publish)`)
-          : el(
-            "a",
-            { class: "meta-link", href: publicUrl, target: "_blank", rel: "noopener" },
-            `${publicUrl} ↗`,
-          ),
-        !state.isNew
-          ? el(
-            "button",
-            {
-              type: "button",
-              class: "meta-copy-btn",
-              onClick: (e) => copyText(publicUrl, e.currentTarget as HTMLButtonElement),
-            },
-            "Copy",
-          )
-          : null,
+        el(
+          "a",
+          { class: "meta-link", href: publicUrl, target: "_blank", rel: "noopener" },
+          `${publicUrl} ↗`,
+        ),
+        el(
+          "button",
+          {
+            type: "button",
+            class: "meta-copy-btn",
+            onClick: (e) => copyText(publicUrl, e.currentTarget as HTMLButtonElement),
+          },
+          "Copy",
+        ),
       ),
     );
   }
@@ -1782,6 +1841,10 @@ async function publishCurrent(): Promise<void> {
   clearStatus();
   try {
     const colName = encodeURIComponent(state.collection.name);
+    if (state.isNew) {
+      state.slug = sanitizeSlugInput(state.slug) ||
+        generateDefaultSlug(new Date(), randomSlugSuffix());
+    }
     const payloadLocales = activeLocalePayload();
     const res = state.isNew
       ? await api.requestJSON<SaveResult>(`/api/collections/${colName}/entries`, {
@@ -1807,6 +1870,7 @@ async function publishCurrent(): Promise<void> {
     }
     updateBadgesAndActions();
     renderLocaleTabs();
+    renderEntryMeta(state.collection, state.slug);
     const parts: string[] = [`Published (${state.activeLocale.toUpperCase()}).`];
     if (res.commit) parts.push(`Commit: ${res.commit}`);
     if (res.pushed) parts.push("Pushed");

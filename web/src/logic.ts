@@ -347,6 +347,24 @@ export function buildEntryPublicUrl(
   return `${base}${localePrefix}/${col.name}/${cleanSlug}/`;
 }
 
+export function sanitizeSlugInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "");
+}
+
+export function generateDefaultSlug(now: Date, randomHex: string): string {
+  const year = String(now.getFullYear());
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  const datePart = `${year}-${month}-${day}`;
+  const suffix = randomHex.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6);
+  return suffix !== "" ? `${datePart}-${suffix}` : datePart;
+}
+
 export function syncDuplicateFields(
   fields: readonly Field[],
   localesData: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
