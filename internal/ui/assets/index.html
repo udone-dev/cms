@@ -66,18 +66,14 @@
           </div>
         </div>
       </aside>
-      <main class="workspace">
+      <main id="workspace" class="workspace">
         <header class="topbar">
-          <div>
-            <div class="title-row">
-              <h1 id="entry-title">Loading…</h1>
-              <span id="entry-badge" class="badge" hidden></span>
-            </div>
-            <p id="entry-meta" class="muted"></p>
-          </div>
+          <span id="topbar-title" class="topbar-title">Udone CMS</span>
           <div class="topbar-actions">
-            <div id="locale-tabs" class="locale-tabs"></div>
-            <button id="compare-btn" class="btn-ghost" type="button" hidden>Compare</button>
+            <div id="i18n-controls" class="i18n-controls" hidden>
+              <select id="locale-select" class="topbar-select" aria-label="Editing locale"></select>
+              <select id="compare-select" class="topbar-select" aria-label="Compare locale"></select>
+            </div>
             <button id="delete-entry-btn" class="btn-ghost btn-danger" type="button" hidden>Delete</button>
             <button id="discard-draft-btn" class="btn-ghost btn-danger" type="button" hidden>Discard</button>
             <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
@@ -86,6 +82,13 @@
           </div>
         </header>
         <div id="status-banner" class="status-banner" hidden></div>
+        <section class="entry-card">
+          <div class="title-row">
+            <h1 id="entry-title">Loading…</h1>
+            <span id="entry-badge" class="badge" hidden></span>
+          </div>
+          <p id="entry-meta" class="muted"></p>
+        </section>
         <div id="editor-panes" class="editor-panes">
           <aside id="reference-pane" class="reference-pane" hidden></aside>
           <form id="editor-form" class="editor-form" novalidate></form>
