@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- The admin UI is built with udone 0.7.0.
+
 ## [v0.1.1] - 2026-12-23
 
 - Installers for macOS, Linux and Windows at [cms.udone.dev](https://cms.udone.dev).
