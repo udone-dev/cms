@@ -31,8 +31,8 @@ jobs:
           path: |
             ~/.udone
             ~/.cache/udone
-          key: udone-0.6.0-${{ runner.os }}-${{ runner.arch }}
-      - run: curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.6.0 sh
+          key: udone-0.7.0-${{ runner.os }}-${{ runner.arch }}
+      - run: curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.7.0 sh
       - run: ~/.udone/bin/udone check web
       - run: ~/.udone/bin/udone test web
       - run: ~/.udone/bin/udone build -out internal/ui/assets web

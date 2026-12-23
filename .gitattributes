@@ -2,3 +2,5 @@
 # hashes: line endings changed on Windows would leave the admin UI blank.
 internal/ui/assets/** -text
 *.sh text eol=lf
+# What udone builds from, so that a build on Windows gives the same files.
+web/** text=auto eol=lf

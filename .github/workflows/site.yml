@@ -39,7 +39,7 @@ jobs:
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_REF_NAME is not on main"; exit 1; }
       - name: Build the site
         run: |
-          curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.6.0 sh
+          curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.7.0 sh
           ~/.udone/bin/udone build site
           cp install/install.sh install/install.ps1 site/dist/
       # wrangler runs on Node: this is Cloudflare's upload tool on the CI

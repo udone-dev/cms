@@ -1,0 +1,6 @@
+{
+  "script-src": [
+    "'self'",
+    "'sha256-qWA9SAiUjotEiP46OX1fyaNA2P41Ytj45do6b+cdOss='"
+  ]
+}

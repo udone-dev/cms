@@ -38,7 +38,7 @@ jobs:
           cache: false
       - name: Build and check web UI with Udone
         run: |
-          curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.6.0 sh
+          curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.7.0 sh
           ~/.udone/bin/udone check web
           ~/.udone/bin/udone test web
           rm -rf internal/ui/assets
