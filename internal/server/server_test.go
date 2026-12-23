@@ -388,3 +388,36 @@ func TestNew_CSRFAndOriginWithoutAuth(t *testing.T) {
 		})
 	}
 }
+
+func TestNew_Host(t *testing.T) {
+	tests := map[string]struct {
+		host       string
+		target     string
+		wantStatus int
+	}{
+		"content for another host returns 403":   {host: "evil.example:4199", target: "/api/collections/company/entries", wantStatus: http.StatusForbidden},
+		"admin UI for another host returns 403":  {host: "evil.example:4199", target: "/", wantStatus: http.StatusForbidden},
+		"another port returns 403":               {host: "127.0.0.1:4200", target: "/api/schema", wantStatus: http.StatusForbidden},
+		"health check for another host succeeds": {host: "10.0.0.5:4199", target: "/api/health", wantStatus: http.StatusOK},
+		"content for this host succeeds":         {host: "127.0.0.1:4199", target: "/api/collections/company/entries", wantStatus: http.StatusOK},
+		"content for localhost succeeds":         {host: "localhost:4199", target: "/api/schema", wantStatus: http.StatusOK},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			h, err := New(Config{
+				Schema:        testServerSchema(),
+				Store:         &fakeStore{},
+				AllowedOrigin: "http://127.0.0.1:4199",
+			})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
+			req.Host = tt.host
+			rec := httptest.NewRecorder()
+
+			h.ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
+		})
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +31,19 @@ var (
 	version = "dev"
 	date    = ""
 )
+
+// installedVersion is the version a release build was linked with. A binary from
+// "go install …@v0.1.1" has none, but Go records the module's version in it.
+func installedVersion(linked string, info *debug.BuildInfo) string {
+	if linked != "dev" || info == nil {
+		return linked
+	}
+	module := strings.TrimPrefix(info.Main.Version, "v")
+	if module == "" || module == "(devel)" {
+		return linked
+	}
+	return module
+}
 
 func formatVersion(ver, buildDate string) string {
 	if buildDate != "" {
@@ -101,7 +115,8 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr error) {
 	if len(args) > 0 && (args[0] == "version" || args[0] == "-version" || args[0] == "--version") {
-		_, err := fmt.Fprintln(stdout, formatVersion(version, date))
+		info, _ := debug.ReadBuildInfo()
+		_, err := fmt.Fprintln(stdout, formatVersion(installedVersion(version, info), date))
 		return err
 	}
 	if len(args) > 0 && args[0] == "types" {

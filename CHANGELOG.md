@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v0.1.1] - 2026-12-23
+
+- Installers for macOS, Linux and Windows at [cms.udone.dev](https://cms.udone.dev).
+- Requests for another host are refused for reads as for writes, so a website cannot read the content through DNS rebinding. To open the CMS under another name or address, set `-origin`. `/api/health` still answers any host.
+- `udone-cms version` prints the version when installed with `go install`.
+- The admin UI shows udone's logo.
+- A binary built from a Windows checkout no longer shows a blank admin UI.
+
 ## [v0.1.0] - 2026-12-23
 
 Initial release of `udone-cms`.

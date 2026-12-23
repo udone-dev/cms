@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -123,6 +124,26 @@ func TestFormatVersion(t *testing.T) {
 	}
 }
 
+func TestInstalledVersion(t *testing.T) {
+	tests := map[string]struct {
+		linked string
+		info   *debug.BuildInfo
+		want   string
+	}{
+		"release build keeps its linked version": {linked: "0.1.1", info: &debug.BuildInfo{Main: debug.Module{Version: "v0.1.0"}}, want: "0.1.1"},
+		"go install uses the module version":     {linked: "dev", info: &debug.BuildInfo{Main: debug.Module{Version: "v0.1.1"}}, want: "0.1.1"},
+		"local build without a version":          {linked: "dev", info: &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, want: "dev"},
+		"empty module version":                   {linked: "dev", info: &debug.BuildInfo{}, want: "dev"},
+		"no build info":                          {linked: "dev", info: nil, want: "dev"},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, installedVersion(tt.linked, tt.info))
+		})
+	}
+}
+
 func TestRun_Version(t *testing.T) {
 	tests := map[string]struct {
 		arg string
@@ -140,7 +161,7 @@ func TestRun_Version(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := run(ctx, []string{tt.arg}, &stdout, &stderr)
 			require.NoError(t, err)
-			assert.Equal(t, formatVersion(version, date)+"\n", stdout.String())
+			assert.Regexp(t, `^udone-cms \S+\n$`, stdout.String())
 		})
 	}
 }
