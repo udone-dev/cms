@@ -370,15 +370,9 @@
     gap: 10px;
   }
 
-  .brand-mark {
-    width: 34px;
-    height: 34px;
-    border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: var(--text-inverse);
-    display: grid;
-    place-items: center;
-    font-weight: 700;
+  .brand-logo {
+    width: auto;
+    height: 40px;
     flex-shrink: 0;
   }
 

@@ -29,6 +29,7 @@ const (
 	sessionCookieName = "udone_cms_session"
 	csrfHeaderName    = "X-Requested-With"
 	csrfHeaderValue   = "udone-cms"
+	healthPath        = "/api/health"
 )
 
 type contentStore interface {
@@ -178,7 +179,7 @@ func New(cfg Config) (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", h.handleHealth)
+	mux.HandleFunc("GET "+healthPath, h.handleHealth)
 
 	// Auth routes
 	mux.HandleFunc("GET /api/auth/me", h.handleAuthMe)
@@ -222,7 +223,7 @@ func New(cfg Config) (http.Handler, error) {
 	}
 
 	mux.Handle("/", withStaticMIME(http.FileServerFS(uiFS)))
-	return mux, nil
+	return h.requireHost(mux), nil
 }
 
 func withStaticMIME(next http.Handler) http.Handler {
@@ -237,12 +238,21 @@ func withStaticMIME(next http.Handler) http.Handler {
 	})
 }
 
-func (h *handler) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if h.allowedOrigin != nil && !hostMatchesSpec(r.Host, h.allowedOrigin) {
+// requireHost refuses requests for another host. Without it a website could
+// point its own name at this server (DNS rebinding) and read the content as its
+// own. The health check has no content, and probes often call it by IP address.
+func (h *handler) requireHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.allowedOrigin != nil && r.URL.Path != healthPath && !hostMatchesSpec(r.Host, h.allowedOrigin) {
 			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden host"})
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *handler) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
 			if !originAllowed(origin, r.Host, h.allowedOrigin) {
 				h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden origin"})
