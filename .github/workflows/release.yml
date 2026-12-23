@@ -1,6 +1,6 @@
 name: Release
 
-# A v* tag on a commit of main releases udone-cms: one binary per platform,
+# A v* tag on a commit of main releases udonecms: one binary per platform,
 # SHA256SUMS, and build provenance as a GitHub release. Binaries are
 # smoke-tested on Linux, macOS and Windows before publishing.
 on:
@@ -45,7 +45,7 @@ jobs:
           ~/.udone/bin/udone build -out internal/ui/assets web
       - run: go vet ./...
       - run: go test -race ./...
-      - name: Build udone-cms for each platform
+      - name: Build udonecms for each platform
         run: |
           version="${GITHUB_REF_NAME#v}"
           date="$(git show -s --format=%cs "$GITHUB_SHA")"
@@ -53,17 +53,17 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
             os="${target%/*}"
             arch="${target#*/}"
-            name="udone-cms-$os-$arch"
+            name="udonecms-$os-$arch"
             [ "$os" = windows ] && name="$name.exe"
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
               -ldflags "-s -w -X main.version=$version -X main.date=$date" \
-              -o "dist/$name" ./cmd/udone-cms
+              -o "dist/$name" ./cmd/udonecms
           done
-          (cd dist && sha256sum udone-cms-* > SHA256SUMS && cat SHA256SUMS)
-          ./dist/udone-cms-linux-amd64 version | grep -qx "udone-cms $version ($date)"
+          (cd dist && sha256sum udonecms-* > SHA256SUMS && cat SHA256SUMS)
+          ./dist/udonecms-linux-amd64 version | grep -qx "udonecms $version ($date)"
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: dist/udone-cms-*
+          subject-path: dist/udonecms-*
       - name: Include release notes in artifact if present
         run: |
           if [ -s "$RUNNER_TEMP/notes.md" ]; then
@@ -98,12 +98,12 @@ jobs:
           case "$ARCH" in X64) arch=amd64 ;; ARM64) arch=arm64 ;; esac
           ext=""
           [ "$os" = windows ] && ext=.exe
-          bin="$PWD/udone-cms-$os-$arch$ext"
+          bin="$PWD/udonecms-$os-$arch$ext"
           sums=sha256sum
           command -v sha256sum >/dev/null || sums="shasum -a 256"
-          grep -E " udone-cms-$os-$arch$ext\$" SHA256SUMS | $sums -c -
+          grep -E " udonecms-$os-$arch$ext\$" SHA256SUMS | $sums -c -
           chmod +x "$bin"
-          "$bin" version | grep -qx "udone-cms ${GITHUB_REF_NAME#v} (.*)"
+          "$bin" version | grep -qx "udonecms ${GITHUB_REF_NAME#v} (.*)"
 
           tmp="$RUNNER_TEMP/smoke-site"
           rm -rf "$tmp"
@@ -117,7 +117,7 @@ jobs:
           EOF
           "$bin" types -root "$tmp" -config admin/config.yml | grep -q "export interface PostsEntry {"
 
-          "$bin" -root "$tmp" -config admin/config.yml -db "" -addr 127.0.0.1:14199 >"$RUNNER_TEMP/server.log" 2>&1 &
+          "$bin" serve -root "$tmp" -config admin/config.yml -db "" -addr 127.0.0.1:14199 >"$RUNNER_TEMP/server.log" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
           curl --fail --silent --retry 30 --retry-connrefused --retry-delay 1 http://127.0.0.1:14199/api/health | grep -q '"auth":false'
@@ -148,7 +148,7 @@ jobs:
             "$GITHUB_REF_NAME"
             dist/*
             --repo "$GITHUB_REPOSITORY"
-            --title "udone-cms ${GITHUB_REF_NAME#v}"
+            --title "UdoneCMS ${GITHUB_REF_NAME#v}"
             --verify-tag
             --generate-notes
             "${notes_args[@]}"

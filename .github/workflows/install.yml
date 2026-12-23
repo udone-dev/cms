@@ -43,10 +43,10 @@ jobs:
         if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh attestation verify "$HOME/.udone/bin/udone-cms" --repo "$GITHUB_REPOSITORY"
+        run: gh attestation verify "$HOME/.udone/bin/udonecms" --repo "$GITHUB_REPOSITORY"
       - name: Run it
         shell: bash
         run: |
-          version="$(udone-cms version)"
+          version="$(udonecms version)"
           echo "$version"
-          [ -z "$UDONE_CMS_VERSION" ] || [[ "$version" == "udone-cms ${UDONE_CMS_VERSION#v} "* ]]
+          [ -z "$UDONE_CMS_VERSION" ] || [[ "$version" == "udonecms ${UDONE_CMS_VERSION#v} "* ]]

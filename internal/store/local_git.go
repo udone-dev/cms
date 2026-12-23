@@ -696,7 +696,7 @@ func (s *LocalGitStore) PreviewDraft(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	tmpDir, err := os.MkdirTemp("", "udone-cms-build-*")
+	tmpDir, err := os.MkdirTemp("", "udonecms-build-*")
 	if err != nil {
 		return BuildResult{}, fmt.Errorf("store: create temp build dir: %w", err)
 	}

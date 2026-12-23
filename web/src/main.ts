@@ -1,5 +1,7 @@
 import {
   ApiClient,
+  authorIds,
+  authorName,
   base64urlToBytes,
   buildEntryFilePath,
   buildEntryPublicUrl,
@@ -15,6 +17,7 @@ import {
   getLocaleStatus,
   insertAtCursor,
   isRecord,
+  newEntryDoc,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
@@ -54,6 +57,8 @@ interface AppState {
   previewUrl: string;
   authEnabled: boolean;
   user: UserInfo | null;
+  /** The author new entries name: the account's, or this browser's without sign-in. */
+  me: string;
   locales: readonly string[];
   activeLocale: string;
   publishedLocales: readonly string[];
@@ -80,6 +85,7 @@ const state: AppState = {
   previewUrl: "",
   authEnabled: false,
   user: null,
+  me: "",
   locales: [],
   activeLocale: "default",
   publishedLocales: [],
@@ -94,6 +100,8 @@ const state: AppState = {
 };
 
 const api = new ApiClient();
+
+const localAuthorKey = "udonecms:author";
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -118,6 +126,8 @@ const els = {
   draftsOnly: requireElement<HTMLInputElement>("drafts-only"),
   newEntryBtn: requireElement<HTMLButtonElement>("new-entry-btn"),
   previewLink: requireElement<HTMLAnchorElement>("preview-link"),
+  authorPanel: requireElement<HTMLElement>("author-panel"),
+  authorSelect: requireElement<HTMLSelectElement>("author-select"),
   userPanel: requireElement<HTMLElement>("user-panel"),
   userEmail: requireElement<HTMLElement>("user-email"),
   addPasskeyBtn: requireElement<HTMLButtonElement>("add-passkey-btn"),
@@ -278,6 +288,10 @@ async function init(): Promise<void> {
 
     const schema = await api.requestJSON<Schema>("/api/schema");
     state.schema = schema;
+    state.me = state.authEnabled
+      ? state.user?.author ?? ""
+      : localStorage.getItem(localAuthorKey) ?? "";
+    renderAuthorPanel();
     renderCollections();
     const first = schema.collections[0];
     if (first !== undefined) {
@@ -458,6 +472,34 @@ async function logout(): Promise<void> {
   location.reload();
 }
 
+function renderAuthorPanel(): void {
+  const authors = state.schema?.authors ?? [];
+  els.authorPanel.hidden = authors.length === 0;
+  els.authorSelect.replaceChildren(
+    el("option", { value: "" }, "No one"),
+    ...authors.map((author) =>
+      el("option", { value: author.id, selected: author.id === state.me }, author.name)
+    ),
+  );
+}
+
+async function chooseAuthor(author: string): Promise<void> {
+  try {
+    if (state.authEnabled) {
+      await api.requestJSON<{ author: string }>("/api/auth/me/author", {
+        method: "PUT",
+        body: JSON.stringify({ author }),
+      });
+    } else {
+      localStorage.setItem(localAuthorKey, author);
+    }
+    state.me = author;
+  } catch (err) {
+    showStatus(errorMessage(err), "err");
+    renderAuthorPanel();
+  }
+}
+
 function renderCollections(): void {
   const schema = state.schema;
   if (schema === null) return;
@@ -601,7 +643,10 @@ function startNewEntry(): void {
   state.compareLocale = null;
   state.data = {};
   for (const loc of state.locales) {
-    ensureLocaleDoc(loc);
+    Object.assign(
+      ensureLocaleDoc(loc),
+      newEntryDoc(state.collection?.fields ?? [], state.schema?.authors ?? [], state.me),
+    );
   }
   state.activeLocale = state.locales[0] ?? "default";
   markDirty();
@@ -756,7 +801,9 @@ function renderReferenceFieldCard(
       )
       : el("p", { class: "ref-value muted" }, "—");
   } else {
-    const text = toStringValue(val);
+    const text = field.widget === "authors"
+      ? authorIds(val).map((id) => authorName(state.schema?.authors ?? [], id)).join(", ")
+      : toStringValue(val);
     body = el("p", { class: text === "" ? "ref-value muted" : "ref-value" }, text || "—");
   }
 
@@ -1036,6 +1083,49 @@ function renderEditor(): void {
     );
   });
   els.form.replaceChildren(headerRow, ...rows);
+}
+
+function renderAuthorsInput(field: Field, container: Record<string, unknown>): HTMLElement {
+  const authors = state.schema?.authors ?? [];
+  const row = el("div", { class: "author-row" });
+
+  const setAuthors = (ids: readonly string[]): void => {
+    // An empty list, not a missing key, so that the other locales lose them too.
+    container[field.name] = ids;
+    markDirty();
+    render();
+  };
+  const render = (): void => {
+    const chosen = authorIds(container[field.name]);
+    const others = authors.filter((author) => !chosen.includes(author.id));
+    row.replaceChildren(
+      ...chosen.map((id) => {
+        const name = authorName(authors, id);
+        return el(
+          "span",
+          { class: "author-chip" },
+          name,
+          el("button", {
+            type: "button",
+            class: "author-remove",
+            "aria-label": `Remove ${name}`,
+            onClick: () => setAuthors(chosen.filter((other) => other !== id)),
+          }, "×"),
+        );
+      }),
+    );
+    if (others.length === 0) return;
+    const add = el(
+      "select",
+      { class: "author-add", "aria-label": `Add to ${field.label || field.name}` },
+      el("option", { value: "" }, "+ Add author"),
+      ...others.map((author) => el("option", { value: author.id }, author.name)),
+    );
+    add.addEventListener("change", () => setAuthors([...chosen, add.value]));
+    row.append(add);
+  };
+  render();
+  return row;
 }
 
 function renderField(
@@ -1466,6 +1556,15 @@ function renderField(
             el("option", { value: opt, selected: value === opt }, opt)
           ),
         ),
+        hint,
+      );
+
+    case "authors":
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        renderAuthorsInput(field, container),
         hint,
       );
 
@@ -2097,6 +2196,9 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
+els.authorSelect.addEventListener("change", () => {
+  void chooseAuthor(els.authorSelect.value);
+});
 els.sidebarCollapseBtn.addEventListener("click", () => {
   setSidebarCollapsed(true);
 });

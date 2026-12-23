@@ -4,6 +4,7 @@ package schema
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -28,7 +29,28 @@ type Schema struct {
 	SiteURL      string       `json:"siteUrl,omitempty"`
 	MediaFolder  string       `json:"mediaFolder,omitempty"`
 	PublicFolder string       `json:"publicFolder,omitempty"`
+	Authors      []Author     `json:"authors,omitempty"`
 	Collections  []Collection `json:"collections"`
+
+	// Build is for the server only: the editor has no use for a command line.
+	Build Build `json:"-"`
+}
+
+// Author is someone an "authors" field can name. Entries store the ID.
+type Author struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// HasAuthor reports whether the config lists an author with this ID.
+func (s *Schema) HasAuthor(id string) bool {
+	return slices.ContainsFunc(s.Authors, func(a Author) bool { return a.ID == id })
+}
+
+// Build is how the site is built: a shell command, and the directory it writes.
+type Build struct {
+	Command string
+	Output  string
 }
 
 // Backend describes the optional Git backend metadata from config.yml.
@@ -89,15 +111,38 @@ func (s *Schema) Collection(name string) (*Collection, bool) {
 	return nil, false
 }
 
-// ValidateEntry checks that required top-level fields are present and non-empty.
+// ValidateEntry checks that required top-level fields are present and non-empty,
+// and that authors fields name listed authors.
 func ValidateEntry(col *Collection, data map[string]any) error {
 	for _, field := range col.Fields {
+		if field.Widget == authorsWidget {
+			if err := validateAuthors(field, data[field.Name]); err != nil {
+				return err
+			}
+		}
 		if !field.Required {
 			continue
 		}
 		val, ok := data[field.Name]
 		if !ok || isEmptyValue(val) {
 			return fmt.Errorf("%w: missing required field %q in collection %q", ErrValidation, field.Name, col.Name)
+		}
+	}
+	return nil
+}
+
+func validateAuthors(field Field, val any) error {
+	if val == nil {
+		return nil
+	}
+	ids, ok := val.([]any)
+	if !ok {
+		return fmt.Errorf("%w: field %q must be a list of authors", ErrValidation, field.Name)
+	}
+	for _, item := range ids {
+		id, ok := item.(string)
+		if !ok || !slices.Contains(field.Options, id) {
+			return fmt.Errorf("%w: field %q names %v, who is not in the config's authors", ErrValidation, field.Name, item)
 		}
 	}
 	return nil
@@ -117,7 +162,11 @@ func isEmptyValue(val any) bool {
 	}
 }
 
+// authorsWidget is a list of author IDs; its Options are the IDs it accepts.
+const authorsWidget = "authors"
+
 var supportedWidgets = []string{
+	authorsWidget,
 	"string",
 	"text",
 	"markdown",
@@ -136,7 +185,19 @@ type rawConfig struct {
 	SiteURL      string          `yaml:"site_url"`
 	MediaFolder  string          `yaml:"media_folder"`
 	PublicFolder string          `yaml:"public_folder"`
+	Build        rawBuild        `yaml:"build"`
+	Authors      []rawAuthor     `yaml:"authors"`
 	Collections  []rawCollection `yaml:"collections"`
+}
+
+type rawBuild struct {
+	Command string `yaml:"command"`
+	Output  string `yaml:"output"`
+}
+
+type rawAuthor struct {
+	ID   string `yaml:"id"`
+	Name string `yaml:"name"`
 }
 
 type rawBackend struct {
@@ -200,6 +261,15 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 		i18n.DefaultLocale = i18n.Locales[0]
 	}
 
+	build, err := convertBuild(raw.Build)
+	if err != nil {
+		return nil, err
+	}
+	authors, err := convertAuthors(raw.Authors)
+	if err != nil {
+		return nil, err
+	}
+
 	seen := make(map[string]struct{}, len(raw.Collections))
 	collections := make([]Collection, 0, len(raw.Collections))
 	for _, rc := range raw.Collections {
@@ -216,6 +286,9 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 
 		fields, err := convertFields(rc.Fields)
 		if err != nil {
+			return nil, fmt.Errorf("collection %q: %w", rc.Name, err)
+		}
+		if err := bindAuthors(fields, authors); err != nil {
 			return nil, fmt.Errorf("collection %q: %w", rc.Name, err)
 		}
 
@@ -254,8 +327,62 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 		SiteURL:      strings.TrimSpace(raw.SiteURL),
 		MediaFolder:  raw.MediaFolder,
 		PublicFolder: raw.PublicFolder,
+		Authors:      authors,
 		Collections:  collections,
+		Build:        build,
 	}, nil
+}
+
+func convertBuild(raw rawBuild) (Build, error) {
+	build := Build{Command: strings.TrimSpace(raw.Command), Output: strings.TrimSpace(raw.Output)}
+	// The output is served and copied, so a config file cannot point it elsewhere.
+	if build.Output != "" && (!filepath.IsLocal(build.Output) || filepath.Clean(build.Output) == ".") {
+		return Build{}, fmt.Errorf("build.output must be a directory inside the site: %q", raw.Output)
+	}
+	return build, nil
+}
+
+func convertAuthors(raw []rawAuthor) ([]Author, error) {
+	authors := make([]Author, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, ra := range raw {
+		if ra.ID == "" {
+			return nil, fmt.Errorf("author id must not be empty")
+		}
+		if _, exists := seen[ra.ID]; exists {
+			return nil, fmt.Errorf("duplicate author id %q", ra.ID)
+		}
+		seen[ra.ID] = struct{}{}
+		name := ra.Name
+		if name == "" {
+			name = ra.ID
+		}
+		authors = append(authors, Author{ID: ra.ID, Name: name})
+	}
+	return authors, nil
+}
+
+// bindAuthors gives the authors fields of a collection the IDs they accept.
+func bindAuthors(fields []Field, authors []Author) error {
+	for i := range fields {
+		for _, nested := range fields[i].Fields {
+			if nested.Widget == authorsWidget {
+				return fmt.Errorf("field %q: an authors field cannot be nested", nested.Name)
+			}
+		}
+		if fields[i].Widget != authorsWidget {
+			continue
+		}
+		if len(authors) == 0 {
+			return fmt.Errorf("field %q needs the config to list authors", fields[i].Name)
+		}
+		ids := make([]string, len(authors))
+		for j, a := range authors {
+			ids[j] = a.ID
+		}
+		fields[i].Options = ids
+	}
+	return nil
 }
 
 func convertFields(raw []rawField) ([]Field, error) {

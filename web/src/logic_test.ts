@@ -3,6 +3,8 @@ import { assertContains, assertEquals, assertNotContains, assertRejects } from "
 import {
   ApiClient,
   ApiError,
+  authorIds,
+  authorName,
   base64urlToBytes,
   buildEntryFilePath,
   buildEntryPublicUrl,
@@ -17,6 +19,7 @@ import {
   getCollectionLocales,
   getLocaleStatus,
   insertAtCursor,
+  newEntryDoc,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
@@ -569,6 +572,36 @@ test("syncDuplicateFields copies duplicate fields without mutating inputs", () =
   assertEquals(synced.en?.date, "2026-12-23");
   assertEquals(synced.en?.title, "English");
   assertEquals(input.en.date, "2026-01-01");
+});
+
+const authors = [{ id: "hanako", name: "山田 花子" }, { id: "taro", name: "Taro" }];
+
+test("authorIds keeps only a list's strings", () => {
+  const cases = [
+    { value: ["hanako", "taro"], expected: ["hanako", "taro"] },
+    { value: ["hanako", 1, null], expected: ["hanako"] },
+    { value: "hanako", expected: [] },
+    { value: undefined, expected: [] },
+  ];
+  for (const c of cases) assertEquals(authorIds(c.value), c.expected);
+});
+
+test("authorName falls back to the ID of someone no longer listed", () => {
+  assertEquals(authorName(authors, "hanako"), "山田 花子");
+  assertEquals(authorName(authors, "jiro"), "jiro");
+});
+
+test("newEntryDoc names the writer in authors fields only", () => {
+  const fields: readonly Field[] = [
+    { name: "title", widget: "string", required: true },
+    { name: "by", widget: "authors", required: false },
+  ];
+  const cases = [
+    { me: "taro", expected: { by: ["taro"] } },
+    { me: "", expected: {} },
+    { me: "jiro", expected: {} },
+  ];
+  for (const c of cases) assertEquals(newEntryDoc(fields, authors, c.me), c.expected);
 });
 
 test("wrapSelection wraps selection or inserts placeholder", () => {

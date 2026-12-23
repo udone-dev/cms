@@ -1,7 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [v0.2.0] - 2026-12-23
 
+- **Breaking:** the command is `udonecms`, and the editor starts with `udonecms serve`. `udone-cms` is no longer released: delete it after installing this version. Drafts and accounts in `.udone-cms.db` are kept.
+- Authors: list them in `config.yml` and give a collection a field with the `authors` widget. A new entry names whoever writes it, by account or, without sign-in, by browser; co-authors are added in the editor. `udonecms types` writes the IDs as a union.
+- `build.command` and `build.output` in `config.yml` say how the site is built. `-build` and `-dist` still work, and win over them.
 - The admin UI is built with udone 0.7.0.
 
 ## [v0.1.1] - 2026-12-23

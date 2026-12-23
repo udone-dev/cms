@@ -3,9 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>udone-cms: edit the Markdown in your repository</title>
+    <title>UdoneCMS: edit the Markdown in your repository</title>
     <meta name="description" content="A CMS in one binary for static sites. It edits the Markdown files in your repository, builds the site, and commits what you publish. No Node.js, no database server." />
-    <meta property="og:title" content="udone-cms" />
+    <meta property="og:title" content="UdoneCMS" />
     <meta property="og:description" content="Edit the Markdown in your repository. One binary for static sites." />
     <meta property="og:url" content="https://cms.udone.dev/" />
     <link rel="canonical" href="https://cms.udone.dev/" />
@@ -26,7 +26,7 @@
       <section class="hero">
         <h1>Edit your site.<br /><mark>Keep your files.</mark></h1>
         <p class="lead">
-          udone-cms opens the Markdown in your repository in an editor, builds the site, and commits what you publish.
+          UdoneCMS opens the Markdown in your repository in an editor, builds the site, and commits what you publish.
           It is one binary: no Node.js, no database server.
         </p>
         <div class="install" id="install">
@@ -47,8 +47,12 @@
         <ol class="steps">
           <li>
             <h3>Describe your content</h3>
-            <p>In <code>admin/config.yml</code>, name each folder and its fields. The format is a subset of Sveltia CMS's and Decap CMS's.</p>
-            <pre><code>collections:
+            <p>In <code>admin/config.yml</code>, give the command that builds your site and the folder it writes, then name each content folder and its fields. The format is a subset of Sveltia CMS's and Decap CMS's.</p>
+            <pre><code>build:
+  command: udone build
+  output: dist
+
+collections:
   - name: posts
     folder: content/posts
     create: true
@@ -58,8 +62,8 @@
           </li>
           <li>
             <h3>Run it</h3>
-            <p>Give it the command that builds your site and the folder it writes. Any command that writes static files works.</p>
-            <pre><code>udone-cms -build "udone build" -dist dist</code></pre>
+            <p>The editor opens on your machine. Any build command that writes static files works with it.</p>
+            <pre><code>udonecms serve</code></pre>
           </li>
           <li>
             <h3>Write and publish</h3>
@@ -82,7 +86,8 @@
           <div><dt>Plain files</dt><dd>Content stays Markdown with YAML front matter. Fields keep the order of your config, so a save shows up as a small diff.</dd></div>
           <div><dt>Drafts and previews</dt><dd>Save a draft and see it in a build of its own before it is published.</dd></div>
           <div><dt>Sign-in when you need it</dt><dd>On your machine there is none. On a server, editors use an email link or a passkey.</dd></div>
-          <div><dt>Types from your schema</dt><dd><code>udone-cms types</code> writes TypeScript types for your content.</dd></div>
+          <div><dt>Bylines</dt><dd>List your authors, and a new post names whoever is signed in. Add co-authors with a click.</dd></div>
+          <div><dt>Types from your schema</dt><dd><code>udonecms types</code> writes TypeScript types for your content.</dd></div>
         </dl>
       </section>
     </main>

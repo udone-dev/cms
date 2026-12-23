@@ -38,9 +38,11 @@ const (
 
 // User represents an authenticated CMS editor or administrator.
 type User struct {
-	ID        string `json:"id"`
-	Email     string `json:"email"`
-	Role      string `json:"role"`
+	ID    string `json:"id"`
+	Email string `json:"email"`
+	Role  string `json:"role"`
+	// Author is the config's author this account writes as, or empty.
+	Author    string `json:"author"`
 	CreatedAt int64  `json:"createdAt"`
 }
 
@@ -163,6 +165,18 @@ func (s *Service) EnsureUser(ctx context.Context, email, role string) (*User, er
 	return u, nil
 }
 
+// SetAuthor records which of the config's authors an account writes as; an empty
+// author clears it.
+func (s *Service) SetAuthor(ctx context.Context, userID, author string) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE users SET author = ? WHERE id = ?`,
+		author, userID,
+	); err != nil {
+		return fmt.Errorf("auth: set author: %w", err)
+	}
+	return nil
+}
+
 // RequestMagicLink issues a single-use magic link for email if the user exists.
 // Unknown emails return nil to avoid account enumeration.
 func (s *Service) RequestMagicLink(ctx context.Context, email string) error {
@@ -248,9 +262,9 @@ func (s *Service) VerifyMagicLink(ctx context.Context, rawToken string) (session
 
 	u := &User{}
 	if err := tx.QueryRowContext(ctx,
-		`SELECT id, email, role, created_at FROM users WHERE id = ?`,
+		`SELECT id, email, role, author, created_at FROM users WHERE id = ?`,
 		userID,
-	).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt); err != nil {
+	).Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt); err != nil {
 		return "", nil, fmt.Errorf("auth: load user: %w", err)
 	}
 
@@ -275,11 +289,11 @@ func (s *Service) AuthenticateSession(ctx context.Context, rawToken string) (*Us
 	var u User
 	var expiresAt int64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT u.id, u.email, u.role, u.created_at, s.expires_at
+		SELECT u.id, u.email, u.role, u.author, u.created_at, s.expires_at
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = ?
-	`, hash).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt, &expiresAt)
+	`, hash).Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt, &expiresAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrUnauthorized
@@ -347,9 +361,9 @@ func (s *Service) createSessionTx(ctx context.Context, tx *sql.Tx, userID string
 func (s *Service) userByEmail(ctx context.Context, email string) (*User, error) {
 	var u User
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, email, role, created_at FROM users WHERE email = ?`,
+		`SELECT id, email, role, author, created_at FROM users WHERE email = ?`,
 		email,
-	).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt)
+	).Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -359,9 +373,9 @@ func (s *Service) userByEmail(ctx context.Context, email string) (*User, error) 
 func (s *Service) userByID(ctx context.Context, id string) (*User, error) {
 	var u User
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, email, role, created_at FROM users WHERE id = ?`,
+		`SELECT id, email, role, author, created_at FROM users WHERE id = ?`,
 		id,
-	).Scan(&u.ID, &u.Email, &u.Role, &u.CreatedAt)
+	).Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt)
 	if err != nil {
 		return nil, err
 	}

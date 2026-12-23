@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import type { Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
+import type { Author, Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
 
 export interface TransportResponse {
   readonly ok: boolean;
@@ -372,6 +372,28 @@ export function generateDefaultSlug(now: Date, randomHex: string): string {
   const datePart = `${year}-${month}-${day}`;
   const suffix = randomHex.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6);
   return suffix !== "" ? `${datePart}-${suffix}` : datePart;
+}
+
+/** The author IDs an entry holds; anything else in the file is left out. */
+export function authorIds(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+}
+
+/** An ID the config no longer lists is shown as it is. */
+export function authorName(authors: readonly Author[], id: string): string {
+  return authors.find((author) => author.id === id)?.name ?? id;
+}
+
+/** What a new entry starts with: its authors fields name the one who writes it. */
+export function newEntryDoc(
+  fields: readonly Field[],
+  authors: readonly Author[],
+  me: string,
+): Record<string, unknown> {
+  if (!authors.some((author) => author.id === me)) return {};
+  return Object.fromEntries(
+    fields.filter((field) => field.widget === "authors").map((field) => [field.name, [me]]),
+  );
 }
 
 export function syncDuplicateFields(

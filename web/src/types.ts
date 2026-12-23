@@ -12,7 +12,8 @@ export type FieldWidget =
   | "boolean"
   | "number"
   | "object"
-  | "list";
+  | "list"
+  | "authors";
 
 export interface SchemaI18n {
   readonly structure?: string;
@@ -52,11 +53,17 @@ export interface Collection {
   readonly fields: readonly Field[];
 }
 
+export interface Author {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface Schema {
   readonly i18n?: SchemaI18n;
   readonly siteUrl?: string;
   readonly mediaFolder?: string;
   readonly publicFolder?: string;
+  readonly authors?: readonly Author[];
   readonly collections: readonly Collection[];
 }
 
@@ -120,6 +127,7 @@ export interface UserInfo {
   readonly id: string;
   readonly email: string;
   readonly role: string;
+  readonly author: string;
   readonly createdAt: number;
 }
 

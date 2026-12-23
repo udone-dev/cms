@@ -54,6 +54,7 @@ func TestGenerateTypeScript(t *testing.T) {
 					{Name: "views", Widget: "number", Required: false},
 					{Name: "category", Widget: "select", Required: true, Options: []string{"Engineering", "News"}},
 					{Name: "tags", Widget: "list", Required: false},
+					{Name: "by", Widget: "authors", Required: false, Options: []string{"hanako", "taro"}},
 					{
 						Name:     "author",
 						Widget:   "object",
@@ -83,6 +84,7 @@ func TestGenerateTypeScript(t *testing.T) {
 	assert.Contains(t, ts, "readonly views?: number;")
 	assert.Contains(t, ts, `readonly category: "Engineering" | "News";`)
 	assert.Contains(t, ts, "readonly tags?: readonly string[];")
+	assert.Contains(t, ts, `readonly by?: readonly ("hanako" | "taro")[];`)
 	assert.Contains(t, ts, "readonly author: {")
 	assert.Contains(t, ts, "readonly news?: readonly {")
 	assert.Contains(t, ts, `readonly "blog-posts": BlogPostsEntry;`)

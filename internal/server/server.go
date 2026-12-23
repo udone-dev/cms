@@ -55,6 +55,7 @@ type authService interface {
 	VerifyMagicLink(ctx context.Context, rawToken string) (string, *auth.User, error)
 	AuthenticateSession(ctx context.Context, rawToken string) (*auth.User, error)
 	RevokeSession(ctx context.Context, rawToken string) error
+	SetAuthor(ctx context.Context, userID, author string) error
 	PasskeyCount(ctx context.Context, userID string) (int, error)
 	BeginPasskeyRegistration(ctx context.Context, user *auth.User) (string, *protocol.CredentialCreation, error)
 	FinishPasskeyRegistration(ctx context.Context, user *auth.User, challengeID, name string, r *http.Request) error
@@ -183,6 +184,7 @@ func New(cfg Config) (http.Handler, error) {
 
 	// Auth routes
 	mux.HandleFunc("GET /api/auth/me", h.handleAuthMe)
+	mux.HandleFunc("PUT /api/auth/me/author", h.requireCSRF(h.requireAuth(h.handleSetAuthor)))
 	mux.HandleFunc("POST /api/auth/magic-link", h.requireCSRF(h.handleMagicLinkRequest))
 	mux.HandleFunc("GET /api/auth/verify", h.handleMagicLinkVerify)
 	mux.HandleFunc("POST /api/auth/logout", h.requireCSRF(h.handleLogout))
@@ -437,6 +439,29 @@ func (h *handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"user":         u,
 		"passkeyCount": count,
 	})
+}
+
+func (h *handler) handleSetAuthor(w http.ResponseWriter, r *http.Request) {
+	if h.auth == nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
+		return
+	}
+	var body struct {
+		Author string `json:"author"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if body.Author != "" && !h.schema.HasAuthor(body.Author) {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown author"})
+		return
+	}
+	if err := h.auth.SetAuthor(r.Context(), userFromContext(r.Context()).ID, body.Author); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, map[string]string{"author": body.Author})
 }
 
 func (h *handler) handleMagicLinkRequest(w http.ResponseWriter, r *http.Request) {
