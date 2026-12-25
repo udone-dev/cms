@@ -49,19 +49,19 @@ collections:
 		return map[string]map[string]any{"default": {"title": title, "body": "Text"}}
 	}
 
-	require.NoError(t, live.Write("news", "a", entry("Typed")))
+	require.NoError(t, live.Write("", "news", "a", entry("Typed")))
 	assert.Contains(t, read(dir, "news/a.md"), "title: Typed")
 	assert.Equal(t, saved, read(root, "news/a.md"), "the site's own file stays")
 
-	require.NoError(t, live.Write("news", "new-1", entry("New")))
+	require.NoError(t, live.Write("", "news", "new-1", entry("New")))
 	assert.Equal(t, saved, read(dir, "news/a.md"), "another entry is open: the one before is as saved")
 
-	require.NoError(t, live.Write("news", "new-2", entry("New")))
+	require.NoError(t, live.Write("", "news", "new-2", entry("New")))
 	assert.NoFileExists(t, filepath.Join(dir, "news", "new-1.md"), "a new entry renamed")
 
-	require.ErrorIs(t, live.Write("news", "../a", entry("Out")), store.ErrInvalidSlug)
-	require.ErrorContains(t, live.Write("news", "a", map[string]map[string]any{"../../out": {"title": "Out", "body": "Text"}}), "unsupported locale")
-	require.Error(t, live.Write("news", "new-3", map[string]map[string]any{"default": {"body": "No title"}}))
+	require.ErrorIs(t, live.Write("", "news", "../a", entry("Out")), store.ErrInvalidSlug)
+	require.ErrorContains(t, live.Write("", "news", "a", map[string]map[string]any{"../../out": {"title": "Out", "body": "Text"}}), "unsupported locale")
+	require.Error(t, live.Write("", "news", "new-3", map[string]map[string]any{"default": {"body": "No title"}}))
 	assert.NoFileExists(t, filepath.Join(dir, "news", "new-3.md"))
 
 	for _, picture := range []string{"first", "in its place"} {

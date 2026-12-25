@@ -1,4 +1,5 @@
 import { type LiveEntry, LivePage } from "./live.ts";
+import { Publication } from "./publication.ts";
 import {
   ApiClient,
   authorIds,
@@ -24,6 +25,7 @@ import {
   renderSummaryTemplate,
   sanitizeSlugInput,
   shareDuplicateFields,
+  siteBase,
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
@@ -36,9 +38,11 @@ import type {
   EntrySummary,
   Field,
   HealthResponse,
+  HubSite,
   MediaUploadResponse,
   PasskeyBeginResponse,
   PreviewResponse,
+  PublicationResponse,
   SaveResult,
   Schema,
   StatusKind,
@@ -98,7 +102,10 @@ const state: AppState = {
   data: {},
 };
 
-const api = new ApiClient();
+const base = siteBase(location.pathname);
+const api = new ApiClient(undefined, base);
+
+let hasPublications = false;
 
 const localAuthorKey = "udonecms:author";
 
@@ -113,6 +120,9 @@ function requireElement<T extends HTMLElement>(id: string): T {
 const els = {
   loginView: requireElement<HTMLElement>("login-view"),
   loginStatus: requireElement<HTMLElement>("login-status"),
+  loginLead: requireElement<HTMLElement>("login-lead"),
+  signIn: requireElement<HTMLElement>("sign-in"),
+  siteList: requireElement<HTMLElement>("site-list"),
   magicForm: requireElement<HTMLFormElement>("magic-form"),
   loginEmail: requireElement<HTMLInputElement>("login-email"),
   magicBtn: requireElement<HTMLButtonElement>("magic-btn"),
@@ -127,6 +137,8 @@ const els = {
   previewLink: requireElement<HTMLAnchorElement>("preview-link"),
   authorPanel: requireElement<HTMLElement>("author-panel"),
   authorSelect: requireElement<HTMLSelectElement>("author-select"),
+  publication: requireElement<HTMLElement>("publication"),
+  sitesLink: requireElement<HTMLAnchorElement>("sites-link"),
   userPanel: requireElement<HTMLElement>("user-panel"),
   userEmail: requireElement<HTMLElement>("user-email"),
   addPasskeyBtn: requireElement<HTMLButtonElement>("add-passkey-btn"),
@@ -231,6 +243,11 @@ function markDirty(): void {
   livePage.follow();
 }
 
+const publication = new Publication(
+  els.publication,
+  (commit) => api.requestJSON<PublicationResponse>(`/api/publications/${encodeURIComponent(commit)}`),
+);
+
 /** Where the site's own pages are served, or "" if they are not. */
 let liveUrl = "";
 // Beside the editor there has to be room for it; else it is a click away.
@@ -316,6 +333,8 @@ async function init(): Promise<void> {
     state.draftsEnabled = health.drafts;
     state.draftPreviewEnabled = health.draftPreview;
     liveUrl = health.liveUrl ?? "";
+    hasPublications = health.publications ?? false;
+    els.sitesLink.hidden = base === "";
     state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
     els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
@@ -330,6 +349,11 @@ async function init(): Promise<void> {
       if (new URLSearchParams(location.search).get("authError")) {
         showBanner(els.loginStatus, "Invalid or expired sign-in link.", "err");
       }
+      return;
+    }
+
+    if (health.hub === true) {
+      renderSites(await api.requestJSON<readonly HubSite[]>("/api/sites"));
       return;
     }
 
@@ -360,6 +384,18 @@ async function init(): Promise<void> {
     els.entryTitle.textContent = "Failed to load CMS";
     showStatus(errorMessage(err), "err");
   }
+}
+
+function renderSites(sites: readonly HubSite[]): void {
+  els.loginView.hidden = false;
+  els.signIn.hidden = true;
+  els.loginLead.textContent = sites.length > 0
+    ? "Choose a site"
+    : `${state.user?.email ?? "This account"} may not write any site here. Ask whoever runs this server to add it.`;
+  els.siteList.replaceChildren(
+    ...sites.map((site) => el("a", { class: "btn-ghost btn-block", href: `/s/${site.id}/` }, site.name)),
+    el("button", { type: "button", class: "btn-ghost btn-block", onClick: () => void logout() }, "Sign out"),
+  );
 }
 
 async function requestMagicLink(e: Event): Promise<void> {
@@ -2152,6 +2188,12 @@ async function publishCurrent(): Promise<void> {
     updateBadgesAndActions();
     renderLocaleTabs();
     renderEntryMeta(collection, slug);
+    if (hasPublications) {
+      if (res.commit) void publication.follow(res.commit);
+      else showStatus("Nothing has changed since it was published.", "ok");
+      await refreshEntries(collection.name);
+      return;
+    }
     const parts: string[] = [`Published (${locale.toUpperCase()}).`];
     if (res.commit) parts.push(`Commit: ${res.commit}`);
     if (res.pushed) parts.push("Pushed");
@@ -2160,16 +2202,20 @@ async function publishCurrent(): Promise<void> {
       parts.push(`Build OK (${res.build.durationMs}ms)`);
     }
     showStatus(parts.join(" · "), "ok");
-
-    const entries = await api.requestJSON<readonly EntrySummary[]>(
-      `/api/collections/${colName}/entries`,
-    );
-    renderEntries(entries);
+    await refreshEntries(collection.name);
   } catch (err) {
     showStatus(`Publish failed: ${errorMessage(err)}`, "err");
   } finally {
     els.saveBtn.disabled = false;
   }
+}
+
+async function refreshEntries(collection: string): Promise<void> {
+  renderEntries(
+    await api.requestJSON<readonly EntrySummary[]>(
+      `/api/collections/${encodeURIComponent(collection)}/entries`,
+    ),
+  );
 }
 
 async function deleteCurrentEntry(): Promise<void> {
@@ -2193,6 +2239,7 @@ async function deleteCurrentEntry(): Promise<void> {
     }
     await selectCollection(colName);
     showStatus("Entry deleted.", "ok");
+    if (hasPublications && res.commit) void publication.follow(res.commit);
   } catch (err) {
     showStatus(`Delete failed: ${errorMessage(err)}`, "err");
   }

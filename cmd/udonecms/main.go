@@ -119,6 +119,7 @@ const usage = `udonecms edits the Markdown content of a static site.
 Usage: udonecms <command> [flags]
 
   serve     serve the editor, at http://127.0.0.1:4199 unless -addr says otherwise
+  host      serve one editor for several sites on GitHub, to people who sign in
   types     write TypeScript types for the content that admin/config.yml describes
   version   print the version
 
@@ -133,6 +134,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	switch args[0] {
 	case "serve":
 		return runServe(ctx, args[1:], stdout, stderr)
+	case "host":
+		return runHost(ctx, args[1:], stdout, stderr)
 	case "types":
 		return runTypes(args[1:], stdout, stderr)
 	case "version", "-version", "--version":

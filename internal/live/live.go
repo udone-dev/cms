@@ -25,8 +25,10 @@ const startTimeout = 60 * time.Second
 
 // Site is a copy being served.
 type Site struct {
-	URL string // ending in a slash
-	cmd *exec.Cmd
+	URL  string // ending in a slash
+	cmd  *exec.Cmd
+	done chan struct{}
+	err  error // of the process; set when done is closed
 }
 
 // IsUdone reports whether the site at root is built with udone: its
@@ -65,25 +67,37 @@ func Start(ctx context.Context, dir string) (site *Site, err error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Site{URL: "http://" + addr + "/", cmd: exec.CommandContext(ctx, udone, "dev", "-addr", addr, dir)}
+	s := &Site{URL: "http://" + addr + "/", cmd: exec.CommandContext(ctx, udone, "dev", "-addr", addr, dir), done: make(chan struct{})}
 	if err := s.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start udone dev: %w", err)
 	}
+	go func() {
+		s.err = s.cmd.Wait()
+		close(s.done)
+	}()
 	if err := s.wait(ctx); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return s, nil
 }
 
+// Done is closed when udone dev has ended.
+func (s *Site) Done() <-chan struct{} { return s.done }
+
 // Close stops udone dev.
 func (s *Site) Close() error {
-	if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return err
+	select {
+	case <-s.done:
+	default:
+		if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
 	}
 	// It ends by being killed, which is no error here.
 	var exit *exec.ExitError
-	if err := s.cmd.Wait(); err != nil && !errors.As(err, &exit) && !errors.Is(err, context.Canceled) {
-		return err
+	<-s.done
+	if s.err != nil && !errors.As(s.err, &exit) && !errors.Is(s.err, context.Canceled) {
+		return s.err
 	}
 	return nil
 }

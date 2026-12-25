@@ -36,9 +36,12 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export class ApiClient {
   readonly #transport: Transport;
+  readonly #base: string;
 
-  constructor(transport: Transport = new FetchTransport()) {
+  /** `base` comes before the path of each request. */
+  constructor(transport: Transport = new FetchTransport(), base = "") {
     this.#transport = transport;
+    this.#base = base;
   }
 
   async requestJSON<T>(url: string, init: RequestInit = {}): Promise<T> {
@@ -48,7 +51,7 @@ export class ApiClient {
       headers.set("X-Requested-With", "udone-cms");
     }
 
-    const res = await this.#transport.request(url, { ...init, headers });
+    const res = await this.#transport.request(this.#base + url, { ...init, headers });
     let parsed: unknown = null;
     if (res.text !== "") {
       try {
@@ -67,6 +70,11 @@ export class ApiClient {
     }
     return parsed as T;
   }
+}
+
+/** The address of the site at that path, or "" where there is one site alone. */
+export function siteBase(pathname: string): string {
+  return /^\/s\/[^/]+(?=\/)/.exec(pathname)?.[0] ?? "";
 }
 
 export function base64urlToBytes(b64url: string): Uint8Array<ArrayBuffer> {

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- `udonecms host`: one editor for several sites on GitHub, for people who sign in and need no GitHub account. It publishes as a GitHub App, says whether the site was updated, and shows the live page to those who write the site.
+
 ## [v0.3.0] - 2026-12-25
 
 - In a site built with udone, the page of the open entry shows beside the editor, in the site's own design, and follows what you type. It runs `udone dev` on a copy of the site, which needs nothing added to it. See [The live page](./README.md#the-live-page).

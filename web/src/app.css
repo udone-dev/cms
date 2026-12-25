@@ -533,6 +533,38 @@
     gap: 6px;
   }
 
+  .site-list {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  .site-list a {
+    text-align: center;
+    text-decoration: none;
+  }
+
+  .publication {
+    margin: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--info-border);
+    border-radius: var(--radius);
+    background: var(--info-bg);
+    color: var(--info-fg);
+    font-size: var(--text-control);
+  }
+
+  .publication.ok {
+    border-color: var(--ok-border);
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+  }
+
+  .publication.err {
+    border-color: var(--err-border);
+    background: var(--err-bg);
+    color: var(--err-fg);
+  }
+
   .preview-link {
     display: inline-block;
     color: var(--text);

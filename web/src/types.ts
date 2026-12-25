@@ -123,6 +123,20 @@ export interface HealthResponse {
   /** Where the site's own pages show the entry as it is written, or empty. */
   readonly liveUrl?: string;
   readonly auth: boolean;
+  /** Whether /api/publications says how the site's host gets on. */
+  readonly publications?: boolean;
+  /** Whether this is the address of several sites, and not one of them. */
+  readonly hub?: boolean;
+}
+
+export interface HubSite {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface PublicationResponse {
+  readonly state: "running" | "passed" | "failed" | "stopped";
+  readonly url?: string;
 }
 
 export interface UserInfo {

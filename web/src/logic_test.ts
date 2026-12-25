@@ -8,6 +8,7 @@ import {
   base64urlToBytes,
   buildEntryFilePath,
   buildEntryPublicUrl,
+  siteBase,
   bytesToBase64url,
   chooseDefaultCompareLocale,
   computeSyncedScrollTop,
@@ -644,4 +645,17 @@ test("wrapSelection wraps selection or inserts placeholder", () => {
 
 test("countChars counts Unicode code points accurately", () => {
   assertEquals(countChars("FOALK 日本語🚀"), 10);
+});
+
+test("siteBase is the site's own part of an address", () => {
+  const cases = [
+    { path: "/", expected: "" },
+    { path: "/s/foalk-site/", expected: "/s/foalk-site" },
+    { path: "/s/foalk-site", expected: "" },
+    { path: "/src/main.ts", expected: "" },
+  ] as const;
+
+  for (const c of cases) {
+    assertEquals(siteBase(c.path), c.expected);
+  }
 });

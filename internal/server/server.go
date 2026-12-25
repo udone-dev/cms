@@ -13,12 +13,14 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
 
 	"github.com/udone-dev/cms/internal/auth"
+	"github.com/udone-dev/cms/internal/github"
 	"github.com/udone-dev/cms/internal/schema"
 	"github.com/udone-dev/cms/internal/store"
 	"github.com/udone-dev/cms/internal/ui"
@@ -43,7 +45,12 @@ type contentStore interface {
 
 // liveCopy is the site's copy that is served at Config.LiveURL.
 type liveCopy interface {
-	Write(collection, slug string, locales map[string]map[string]any) error
+	Write(writer, collection, slug string, locales map[string]map[string]any) error
+}
+
+// publications knows how the site's host gets on with what was published.
+type publications interface {
+	State(ctx context.Context, commit string) (github.Checks, error)
 }
 
 type draftStore interface {
@@ -90,6 +97,11 @@ type Config struct {
 	LiveURL         string   // where it is served
 	AllowedOrigin   string
 	SecureCookie    bool
+	// Allows reports whether the account with that email address may write this
+	// site; nil allows every account.
+	Allows func(email string) bool
+	// Publications has the site published by its host; nil if it is not.
+	Publications publications
 	Logger          *slog.Logger
 }
 
@@ -109,6 +121,8 @@ type handler struct {
 	live            liveCopy
 	allowedOrigin   *originSpec
 	secureCookie    bool
+	allows          func(email string) bool
+	publications    publications
 	logger          *slog.Logger
 }
 
@@ -188,6 +202,8 @@ func New(cfg Config) (http.Handler, error) {
 		live:            cfg.Live,
 		allowedOrigin:   allowedOrigin,
 		secureCookie:    cfg.SecureCookie,
+		allows:          cfg.Allows,
+		publications:    cfg.Publications,
 		logger:          logger,
 	}
 
@@ -218,6 +234,7 @@ func New(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/preview", h.requireCSRF(h.requireAuth(h.handlePreviewDraft)))
 	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}/live", h.requireCSRF(h.requireAuth(h.handleLive)))
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/publish", h.requireCSRF(h.requireAuth(h.handlePublishEntry)))
+	mux.HandleFunc("GET /api/publications/{commit}", h.requireAuth(h.handlePublication))
 	mux.HandleFunc("POST /api/media", h.requireCSRF(h.requireAuth(h.handleUploadMedia)))
 
 	if cfg.DistDir != "" {
@@ -338,6 +355,10 @@ func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 			h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
+		if h.allows != nil && !h.allows(u.Email) {
+			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "you may not write this site"})
+			return
+		}
 		ctx := context.WithValue(r.Context(), ctxKeyUser{}, u)
 		next(w, r.WithContext(ctx))
 	}
@@ -360,11 +381,7 @@ func (h *handler) currentUser(r *http.Request) (*auth.User, error) {
 	if h.auth == nil {
 		return nil, auth.ErrUnauthorized
 	}
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || c.Value == "" {
-		return nil, auth.ErrUnauthorized
-	}
-	return h.auth.AuthenticateSession(r.Context(), c.Value)
+	return userOf(r, h.auth)
 }
 
 func userFromContext(ctx context.Context) *auth.User {
@@ -372,14 +389,14 @@ func userFromContext(ctx context.Context) *auth.User {
 	return u
 }
 
-func (h *handler) setSessionCookie(w http.ResponseWriter, token string) {
+func setSessionCookie(w http.ResponseWriter, token string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
-		Secure:   h.secureCookie,
+		Secure:   secure,
 		MaxAge:   7 * 24 * 3600,
 	})
 }
@@ -407,12 +424,7 @@ func NewPreviewHandler(dir string, authSvc sessionAuthenticator) http.Handler {
 		return fsHandler
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(sessionCookieName)
-		if err != nil || c.Value == "" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if _, err := authSvc.AuthenticateSession(r.Context(), c.Value); err != nil {
+		if _, err := userOf(r, authSvc); err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -431,6 +443,7 @@ func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"liveUrl":         h.liveURL,
 		"drafts":          h.drafts != nil,
 		"auth":            h.auth != nil,
+		"publications":    h.publications != nil,
 	})
 }
 
@@ -508,7 +521,7 @@ func (h *handler) handleMagicLinkVerify(w http.ResponseWriter, r *http.Request) 
 		http.Redirect(w, r, "/?authError=invalid_token", http.StatusFound)
 		return
 	}
-	h.setSessionCookie(w, sess)
+	setSessionCookie(w, sess, h.secureCookie)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -611,7 +624,7 @@ func (h *handler) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
 		return
 	}
-	h.setSessionCookie(w, sess)
+	setSessionCookie(w, sess, h.secureCookie)
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
 }
 
@@ -808,7 +821,11 @@ func (h *handler) handleLive(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.live.Write(col, slug, locales); err != nil {
+	writer := ""
+	if u := userFromContext(r.Context()); u != nil {
+		writer = u.ID
+	}
+	if err := h.live.Write(writer, col, slug, locales); err != nil {
 		h.writeError(w, err)
 		return
 	}
@@ -857,6 +874,22 @@ func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, res)
 }
 
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+func (h *handler) handlePublication(w http.ResponseWriter, r *http.Request) {
+	commit := r.PathValue("commit")
+	if h.publications == nil || !commitPattern.MatchString(commit) {
+		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such publication"})
+		return
+	}
+	state, err := h.publications.State(r.Context(), commit)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, state)
+}
+
 func (h *handler) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxMediaBytes)
 	if err := r.ParseMultipartForm(maxMediaBytes); err != nil {
@@ -897,6 +930,11 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotFound):
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, store.ErrNotPublished):
+		h.logger.Error("not published", "err", err)
+		h.writeJSON(w, http.StatusBadGateway, map[string]string{
+			"error": "it did not reach the site, which is as before. Try again in a moment.",
+		})
 	case errors.Is(err, store.ErrNotAllowed):
 		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	default:
@@ -906,9 +944,13 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 }
 
 func (h *handler) writeJSON(w http.ResponseWriter, status int, v any) {
+	writeJSON(w, h.logger, status, v)
+}
+
+func writeJSON(w http.ResponseWriter, logger *slog.Logger, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
-		h.logger.Warn("write json response failed", "err", err)
+		logger.Warn("write json response failed", "err", err)
 	}
 }

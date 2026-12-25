@@ -6,7 +6,7 @@
     <meta name="robots" content="noindex" />
     <title>Udone CMS</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="stylesheet" href="/src/app.442a7a89.css" />
+    <link rel="stylesheet" href="/src/app.680ac1a2.css" />
     <script type="importmap">{"imports":{"dompurify":"/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs","marked":"/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js"}}</script><link rel="modulepreload" href="/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs" integrity="sha256-ceovq7Et1hQisyyWFW4nfgtmwbs4XLAqpMdXzXv0I6g="><link rel="modulepreload" href="/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js" integrity="sha256-+BPfwbThDgYzYO17+n3NYtx79m+eNeyQZbt3YBZ/dvM=">
   </head>
   <body>
@@ -16,17 +16,20 @@
           <img class="brand-logo" src="/src/logo.svg" alt="udone" width="1196" height="484" />
           <div>
             <strong>cms</strong>
-            <small>Sign in to edit content</small>
+            <small id="login-lead">Sign in to edit content</small>
           </div>
         </div>
         <div id="login-status" class="status-banner" hidden></div>
-        <form id="magic-form" class="login-form">
-          <label class="field-label" for="login-email">Email</label>
-          <input id="login-email" type="email" placeholder="you@example.com" required autocomplete="email" />
-          <button id="magic-btn" class="btn-primary" type="submit">Send magic link</button>
-        </form>
-        <div class="login-divider"><span>or</span></div>
-        <button id="passkey-login-btn" class="btn-ghost btn-block" type="button">Sign in with Passkey</button>
+        <nav id="site-list" class="site-list"></nav>
+        <div id="sign-in">
+          <form id="magic-form" class="login-form">
+            <label class="field-label" for="login-email">Email</label>
+            <input id="login-email" type="email" placeholder="you@example.com" required autocomplete="email" />
+            <button id="magic-btn" class="btn-primary" type="submit">Send magic link</button>
+          </form>
+          <div class="login-divider"><span>or</span></div>
+          <button id="passkey-login-btn" class="btn-ghost btn-block" type="button">Sign in with Passkey</button>
+        </div>
       </div>
     </div>
 
@@ -67,6 +70,8 @@
           <nav id="entries"></nav>
         </div>
         <div class="sidebar-footer">
+          <p id="publication" class="publication" role="status" hidden></p>
+          <a id="sites-link" class="preview-link" href="/" hidden>All sites</a>
           <a id="preview-link" class="preview-link" href="/preview/" target="_blank" rel="noopener" hidden>Live site ↗</a>
           <div id="author-panel" class="user-panel" hidden>
             <label class="field-label" for="author-select">You write as</label>
@@ -132,6 +137,6 @@
         <iframe class="live-frame" title="The page as it will be"></iframe>
       </aside>
     </div>
-    <script type="module" src="/src/main.0a5867c5.js"></script>
+    <script type="module" src="/src/main.2c9696f8.js"></script>
   </body>
 </html>

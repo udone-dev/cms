@@ -100,10 +100,38 @@ Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides 
 | `-smtp-host` / `-smtp-port` / `-smtp-user` / `-smtp-pass` / `-smtp-from` | — | SMTP settings for magic-link delivery (logs to stderr when omitted) |
 | `-site-id` | `default` | Internal site identifier (multi-tenant isolation boundary) |
 
+## One editor for several sites
+
+`udonecms host` serves one editor for several sites on GitHub. The people who write open an address, sign in by email or passkey, and publish; they need no GitHub account and install nothing. The sites stay in their repositories.
+
+```yaml
+# udonecms.yml
+origin: https://cms.example.com
+github: { app_id: 123456, key: app.pem }
+smtp: { host: smtp.example.com, user: cms, from: cms@example.com } # password: UDONECMS_SMTP_PASSWORD
+sites:
+  - id: website
+    name: Website
+    repo: acme/website
+    live: https://website-live.example.com # optional, for sites built with udone
+    writers: [hanako@example.com]
+```
+
+```sh
+udonecms host -config udonecms.yml -data /var/lib/udonecms
+```
+
+- **GitHub:** make a [GitHub App](https://docs.github.com/en/apps/creating-github-apps) of your organization with read and write access to _Contents_ and read access to _Checks_, install it on these repositories, and save its private key as `key`. A token is for one repository and ends after an hour.
+- **Publishing** pushes to `branch` (`main` unless named), and your host builds the site from it as from any push. The editor then says how the checks of that commit went. A change that does not reach GitHub is undone, and the draft stays.
+- **Addresses:** `origin` and each `live` lead to `-addr` (`127.0.0.1:4199`), as by a reverse proxy or a tunnel that keeps the `Host` header and lets WebSockets through. They share a domain, as above: the browser would not let the live page be in the editor otherwise. Only people who write the site can open its live page.
+- **Without `smtp`** the sign-in links are written to the log.
+- The program ends if a live page's `udone dev` does, so have something start it again, such as systemd. A change of `admin/config.yml` in a repository takes a restart.
+
 ## Architecture
 
 - `internal/schema` — Normalized `Schema IR` and Sveltia / Decap `config.yml` parser + validator.
 - `internal/db` — Pure-Go SQLite connection and idempotent migrations.
+- `internal/github` — Tokens of the GitHub App, and the checks of a commit.
 - `internal/auth` — Magic-link tokens, sessions, rate limiting, SMTP/Log mailers, and WebAuthn Passkeys.
 - `internal/store` — Front matter codec, `DraftStore`, and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
 - `internal/live` — Runs `udone dev` on the copy of the site behind the live page.

@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -80,6 +81,7 @@ type Options struct {
 	BuildCmd        string
 	DraftPreviewDir string
 	DistRelDir      string
+	Remote          *Remote // nil for a site that is the operator's own checkout
 	Logger          *slog.Logger
 }
 
@@ -95,6 +97,7 @@ type LocalGitStore struct {
 	buildCmd        string
 	draftPreviewDir string
 	distRelDir      string
+	remote          *Remote
 	logger          *slog.Logger
 	mu              sync.Mutex
 	live            *LiveCopy // guarded by mu; nil if there is none
@@ -138,6 +141,7 @@ func NewLocalGitStore(opts Options) (*LocalGitStore, error) {
 		buildCmd:        strings.TrimSpace(opts.BuildCmd),
 		draftPreviewDir: opts.DraftPreviewDir,
 		distRelDir:      distRel,
+		remote:          opts.Remote,
 		logger:          logger,
 	}, nil
 }
@@ -335,6 +339,9 @@ func (s *LocalGitStore) SaveEntry(
 		relPaths = append(relPaths, relPath)
 	}
 
+	if err := s.pull(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotPublished, err)
+	}
 	snaps, err := s.snapshotFiles(relPaths)
 	if err != nil {
 		return nil, err
@@ -372,7 +379,7 @@ func (s *LocalGitStore) SaveEntry(
 
 	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
 	if err != nil {
-		return nil, err
+		return nil, s.giveUp(snaps, err)
 	}
 
 	s.logger.Info("entry saved",
@@ -419,6 +426,9 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.pull(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotPublished, err)
+	}
 	var removed []string
 	var candidates []string
 	for _, loc := range s.collectionLocales(col) {
@@ -460,7 +470,7 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 
 	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, removed, fmt.Sprintf("cms(%s): delete %s", collectionName, slug))
 	if err != nil {
-		return nil, err
+		return nil, s.giveUp(snaps, err)
 	}
 
 	s.logger.Info("entry deleted",
@@ -496,6 +506,13 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 		return "", fmt.Errorf("store: invalid media filename %q", filename)
 	}
 
+	if s.remote != nil {
+		// Of its own name, as several people upload: not in place of another's.
+		sum := sha256.Sum256(data)
+		ext := path.Ext(safe)
+		safe = fmt.Sprintf("%s-%x%s", strings.TrimSuffix(safe, ext), sum[:4], ext)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -514,17 +531,19 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 		}
 	}
 
-	if s.autoCommit && s.hasGitDir() {
+	// With a remote it is published with the entry that has it.
+	if s.remote == nil && s.autoCommit && s.hasGitDir() {
 		if _, err := s.gitCommit(ctx, []string{relPath}, fmt.Sprintf("cms(media): upload %s", safe)); err != nil {
 			return "", err
 		}
 	}
 
-	publicFolder := cleanSlash(s.schema.PublicFolder)
-	if publicFolder == "" {
-		return "/" + safe, nil
-	}
-	return "/" + strings.TrimLeft(path.Join(publicFolder, safe), "/"), nil
+	return s.mediaURL(safe), nil
+}
+
+// mediaURL is where the site has an upload.
+func (s *LocalGitStore) mediaURL(name string) string {
+	return "/" + path.Join(cleanSlash(s.schema.PublicFolder), name)
 }
 
 func (s *LocalGitStore) collectionLocales(col *schema.Collection) []string {
@@ -610,7 +629,20 @@ func (s *LocalGitStore) restoreSnapshots(snaps []fileSnapshot) error {
 	return joined
 }
 
+// giveUp restores the files of a change that was not published. The operator's own
+// checkout keeps it, to be committed by hand.
+func (s *LocalGitStore) giveUp(snaps []fileSnapshot, err error) error {
+	if s.remote == nil {
+		return err
+	}
+	return errors.Join(err, s.restoreSnapshots(snaps))
+}
+
 func (s *LocalGitStore) commitAndPush(ctx context.Context, relPaths []string, message string) (commitSHA string, pushed bool, pushErrMsg string, err error) {
+	if s.remote != nil {
+		sha, err := s.publish(ctx, relPaths, message)
+		return sha, sha != "", "", err
+	}
 	if !s.autoCommit || !s.hasGitDir() {
 		return "", false, "", nil
 	}
