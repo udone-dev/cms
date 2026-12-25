@@ -8,12 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -95,6 +97,7 @@ type LocalGitStore struct {
 	distRelDir      string
 	logger          *slog.Logger
 	mu              sync.Mutex
+	live            *LiveCopy // guarded by mu; nil if there is none
 }
 
 // NewLocalGitStore opens rootDir via os.Root and returns a configured store.
@@ -305,19 +308,10 @@ func (s *LocalGitStore) SaveEntry(
 		return nil, fmt.Errorf("%w: creating entries in %q is disabled", ErrNotAllowed, collectionName)
 	}
 
-	allowed := make(map[string]struct{})
-	for _, loc := range s.collectionLocales(col) {
-		allowed[loc] = struct{}{}
+	if err := s.checkLocales(col, locales); err != nil {
+		return nil, err
 	}
-
-	sortedLocales := make([]string, 0, len(locales))
-	for loc := range locales {
-		if _, valid := allowed[loc]; !valid {
-			return nil, fmt.Errorf("store: unsupported locale %q for collection %q", loc, collectionName)
-		}
-		sortedLocales = append(sortedLocales, loc)
-	}
-	sort.Strings(sortedLocales)
+	sortedLocales := slices.Sorted(maps.Keys(locales))
 
 	// Validate and format every locale before touching disk.
 	type preparedWrite struct {
@@ -513,6 +507,12 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 	if err := s.root.WriteFile(relPath, data, 0o644); err != nil {
 		return "", fmt.Errorf("write media %q: %w", relPath, err)
 	}
+	if s.live != nil {
+		// The upload is done: that the live page lacks it does not undo it.
+		if err := s.live.addMedia(relPath, data); err != nil {
+			s.logger.Warn("the live page lacks an upload", "file", relPath, "err", err)
+		}
+	}
 
 	if s.autoCommit && s.hasGitDir() {
 		if _, err := s.gitCommit(ctx, []string{relPath}, fmt.Sprintf("cms(media): upload %s", safe)); err != nil {
@@ -541,6 +541,18 @@ func (s *LocalGitStore) collectionLocales(col *schema.Collection) []string {
 		return out
 	}
 	return []string{"default"}
+}
+
+// checkLocales reports a locale that col does not have. A locale names a folder,
+// so one that comes with a request may not be taken as it is.
+func (s *LocalGitStore) checkLocales(col *schema.Collection, locales map[string]map[string]any) error {
+	allowed := s.collectionLocales(col)
+	for loc := range locales {
+		if !slices.Contains(allowed, loc) {
+			return fmt.Errorf("store: unsupported locale %q for collection %q", loc, col.Name)
+		}
+	}
+	return nil
 }
 
 func (s *LocalGitStore) entryDir(col *schema.Collection, locale string) string {
@@ -679,13 +691,6 @@ func (s *LocalGitStore) PreviewDraft(
 	if err := ctx.Err(); err != nil {
 		return BuildResult{}, err
 	}
-	if !slugPattern.MatchString(slug) {
-		return BuildResult{}, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
-	}
-	_, ok := s.schema.Collection(collectionName)
-	if !ok {
-		return BuildResult{}, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
-	}
 	if s.buildCmd == "" {
 		return BuildResult{}, fmt.Errorf("%w: build command is not configured", ErrNotAllowed)
 	}
@@ -741,6 +746,9 @@ func (s *LocalGitStore) writeDraft(dir, collectionName, slug string, locales map
 	col, ok := s.schema.Collection(collectionName)
 	if !ok {
 		return fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
+	}
+	if err := s.checkLocales(col, locales); err != nil {
+		return err
 	}
 	for loc, data := range locales {
 		if err := schema.ValidateEntry(col, data); err != nil {

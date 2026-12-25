@@ -21,7 +21,8 @@ type LiveCopy struct {
 
 type entryKey struct{ collection, slug string }
 
-// NewLiveCopy copies the site into dir, in place of what is there.
+// NewLiveCopy copies the site into dir, in place of what is there. Uploads go
+// into the copy too until it is closed.
 func (s *LocalGitStore) NewLiveCopy(dir string) (*LiveCopy, error) {
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, fmt.Errorf("store: clear the live copy: %w", err)
@@ -29,7 +30,19 @@ func (s *LocalGitStore) NewLiveCopy(dir string) (*LiveCopy, error) {
 	if err := s.copySite(dir); err != nil {
 		return nil, fmt.Errorf("store: copy the site: %w", err)
 	}
-	return &LiveCopy{store: s, dir: dir}, nil
+	c := &LiveCopy{store: s, dir: dir}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.live = c
+	return c, nil
+}
+
+// Close removes the copy.
+func (c *LiveCopy) Close() error {
+	c.store.mu.Lock()
+	defer c.store.mu.Unlock()
+	c.store.live = nil
+	return os.RemoveAll(c.dir)
 }
 
 // Write writes the locales of an entry into the copy. The entry written before,
@@ -44,9 +57,6 @@ func (c *LiveCopy) Write(collection, slug string, locales map[string]map[string]
 			return err
 		}
 		c.entry = entryKey{}
-	}
-	if err := c.addMedia(); err != nil {
-		return err
 	}
 	if err := c.store.writeDraft(c.dir, collection, slug, locales); err != nil {
 		return err
@@ -79,31 +89,11 @@ func (c *LiveCopy) restore(key entryKey) error {
 	return nil
 }
 
-// addMedia copies the uploads that the copy lacks.
-func (c *LiveCopy) addMedia() error {
-	folder := cleanSlash(c.store.schema.MediaFolder)
-	if folder == "" {
-		return nil
+// addMedia writes an upload into the copy.
+func (c *LiveCopy) addMedia(rel string, data []byte) error {
+	target := filepath.Join(c.dir, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
 	}
-	err := fs.WalkDir(c.store.root.FS(), folder, func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		target := filepath.Join(c.dir, filepath.FromSlash(name))
-		if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		content, err := c.store.root.ReadFile(name)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, content, 0o644)
-	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("store: copy the uploads: %w", err)
-	}
-	return nil
+	return os.WriteFile(target, data, 0o644)
 }

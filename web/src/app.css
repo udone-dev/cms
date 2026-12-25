@@ -262,6 +262,10 @@
     background: var(--ok-fg);
   }
 
+  .live-pane.stale .live-dot {
+    background: var(--warn-fg);
+  }
+
   .live-path {
     overflow: hidden;
     text-overflow: ellipsis;

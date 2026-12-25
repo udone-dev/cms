@@ -49,11 +49,9 @@ collections:
 		return map[string]map[string]any{"default": {"title": title, "body": "Text"}}
 	}
 
-	write("uploads/new.png", "png")
 	require.NoError(t, live.Write("news", "a", entry("Typed")))
 	assert.Contains(t, read(dir, "news/a.md"), "title: Typed")
 	assert.Equal(t, saved, read(root, "news/a.md"), "the site's own file stays")
-	assert.Equal(t, "png", read(dir, "uploads/new.png"), "an upload since the copy was made")
 
 	require.NoError(t, live.Write("news", "new-1", entry("New")))
 	assert.Equal(t, saved, read(dir, "news/a.md"), "another entry is open: the one before is as saved")
@@ -62,6 +60,18 @@ collections:
 	assert.NoFileExists(t, filepath.Join(dir, "news", "new-1.md"), "a new entry renamed")
 
 	require.ErrorIs(t, live.Write("news", "../a", entry("Out")), store.ErrInvalidSlug)
+	require.ErrorContains(t, live.Write("news", "a", map[string]map[string]any{"../../out": {"title": "Out", "body": "Text"}}), "unsupported locale")
 	require.Error(t, live.Write("news", "new-3", map[string]map[string]any{"default": {"body": "No title"}}))
 	assert.NoFileExists(t, filepath.Join(dir, "news", "new-3.md"))
+
+	for _, picture := range []string{"first", "in its place"} {
+		_, err := s.SaveMedia(t.Context(), "new.png", []byte(picture))
+		require.NoError(t, err)
+		assert.Equal(t, picture, read(dir, "uploads/new.png"))
+	}
+
+	require.NoError(t, live.Close())
+	_, err = s.SaveMedia(t.Context(), "new.png", []byte("after"))
+	require.NoError(t, err)
+	assert.NoDirExists(t, dir, "closed, the copy does not come back with an upload")
 }

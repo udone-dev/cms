@@ -208,16 +208,17 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		return fmt.Errorf("parse config %q: %w", cfgPath, err)
 	}
 
+	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
 	isUdone, err := live.IsUdone(absRoot)
 	if err != nil {
-		return err
+		// Another tool may read what is no JSON to us, as with comments in it.
+		logger.Warn("not taken as a site built with udone", "err", err)
 	}
 	if isUdone && sch.Build == (schema.Build{}) {
 		sch.Build = schema.Build{Command: "udone build", Output: "dist"}
 	}
 	build := buildSettings(fs, schema.Build{Command: *buildCmd, Output: *distRel}, sch.Build)
-
-	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	var conn *sql.DB
 	var draftStore *store.DraftStore
@@ -405,19 +406,20 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	if draftStore != nil {
 		serverCfg.Drafts = draftStore
 	}
+	// Before the live page, whose copy of the site is another editor's if one is
+	// at this address already.
+	var listen net.ListenConfig
+	ln, err := listen.Listen(ctx, "tcp", *addr)
+	if err != nil {
+		return err
+	}
 	// udone dev asks for no sign-in, so not with -auth.
 	if isUdone && useLoopbackPreviews && !authOn {
-		dir := live.Dir(absRoot, *addr)
-		copied, err := gitStore.NewLiveCopy(dir)
-		if err != nil {
-			return errors.Join(err, shutdownAll())
-		}
-		defer func() { retErr = errors.Join(retErr, os.RemoveAll(dir)) }()
-		site, err := live.Start(ctx, dir)
+		copied, site, err := startLive(ctx, gitStore, live.Dir(absRoot, ln.Addr().String()))
 		if err != nil {
 			logger.Warn("the live page is off", "err", err)
 		} else {
-			defer func() { retErr = errors.Join(retErr, site.Close()) }()
+			defer func() { retErr = errors.Join(retErr, site.Close(), copied.Close()) }()
 			serverCfg.Live, serverCfg.LiveURL = copied, site.URL
 		}
 	}
@@ -426,11 +428,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	}
 	handler, err := server.New(serverCfg)
 	if err != nil {
-		return errors.Join(err, shutdownAll())
+		return errors.Join(err, ln.Close())
 	}
 
 	srv := &http.Server{
-		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
@@ -438,7 +439,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	started = true
 
 	go func() {
-		if serveErr := srv.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
 	}()
@@ -470,6 +471,19 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	case <-ctx.Done():
 		return shutdownAll()
 	}
+}
+
+// startLive copies the site to dir and serves the copy.
+func startLive(ctx context.Context, site *store.LocalGitStore, dir string) (*store.LiveCopy, *live.Site, error) {
+	copied, err := site.NewLiveCopy(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	served, err := live.Start(ctx, dir)
+	if err != nil {
+		return nil, nil, errors.Join(err, copied.Close())
+	}
+	return copied, served, nil
 }
 
 func isLoopbackHost(host string) bool {

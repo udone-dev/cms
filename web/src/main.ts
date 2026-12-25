@@ -252,6 +252,13 @@ async function writeLive(): Promise<void> {
   if (liveWriting) return scheduleLive();
   liveWriting = true;
   const { collection, slug, activeLocale } = state;
+  const page = buildEntryPublicUrl(
+    liveUrl,
+    collection,
+    slug,
+    activeLocale,
+    state.schema?.i18n?.defaultLocale ?? state.locales[0],
+  ) ?? "";
   try {
     await api.requestJSON<unknown>(
       `/api/collections/${encodeURIComponent(collection.name)}/entries/${encodeURIComponent(slug)}/live`,
@@ -261,32 +268,38 @@ async function writeLive(): Promise<void> {
         body: JSON.stringify({ locales: activeLocalePayload() }),
       },
     );
+    openLive(page);
     els.liveNote.textContent = "";
   } catch (err) {
-    // An entry half written, as with no title yet: the page stays as it was.
+    // An entry half written, as with no title yet. Its own page stays as it
+    // was; another entry's would be taken for it.
+    if (liveFrame().src !== page) openLive("");
     els.liveNote.textContent = `Not up to date: ${errorMessage(err)}`;
-    return;
   } finally {
     liveWriting = false;
+    els.livePane.classList.toggle("stale", els.liveNote.textContent !== "");
   }
-  const page = buildEntryPublicUrl(liveUrl, collection, slug, activeLocale, state.schema?.i18n?.defaultLocale ?? state.locales[0]);
-  if (page !== null) openLive(page);
+}
+
+function liveFrame(): HTMLIFrameElement {
+  return requireElement<HTMLIFrameElement>("live-frame");
 }
 
 /**
- * Shows the page, in a frame of its own: the page before may be about to reload
- * for the same change, which would undo a new address in its frame.
+ * Shows the page, or none for "", in a frame of its own: the page before may be
+ * about to reload for the same change, which would undo a new address in its
+ * frame.
  */
 function openLive(page: string): void {
-  const frame = requireElement<HTMLIFrameElement>("live-frame");
+  const frame = liveFrame();
   if (frame.src === page) return;
   const next = document.createElement("iframe");
   next.id = frame.id;
   next.className = frame.className;
   next.title = frame.title;
-  next.src = page;
+  if (page !== "") next.src = page;
   frame.replaceWith(next);
-  els.livePath.textContent = new URL(page).pathname;
+  els.livePath.textContent = page === "" ? "" : new URL(page).pathname;
 }
 
 function renderLive(): void {
@@ -648,6 +661,7 @@ async function selectCollection(name: string): Promise<void> {
     els.topbarSep.hidden = true;
     els.topbarTitle.textContent = col.label || col.name;
     els.form.replaceChildren();
+    renderLive();
   }
 }
 

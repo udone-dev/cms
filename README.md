@@ -58,6 +58,8 @@ In a site built with Udone, one whose `package.json` has `"udone"`, the page of 
 
 - The page is at `/<collection>/<slug>/`, below `/<locale>/` for other than the default locale. If yours is elsewhere, set the collection's `preview_path`, as `/{{locale}}/blog/{{slug}}/`.
 - An entry that lacks a required field is not shown yet; the bar above the page says which.
+- The copy is made at the start: after changing the site's own code, start the editor again.
+- If there can be no live page, as without `udone`, the editor says why at the start and works without it.
 - There is none with sign-in on, or when the editor is opened at another address than this computer's own: `udone dev` asks nobody who they are.
 
 Such a site needs no `build` either: without it, `udone build` and `dist` are used.

@@ -121,4 +121,9 @@ func TestLocalGitStore_PreviewDraft_Isolated(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(liveBytes), "LIVE")
 	assert.NotContains(t, string(liveBytes), "DRAFT_ONLY")
+
+	_, err = s.PreviewDraft(ctx, "company", "index", map[string]map[string]any{
+		"../../../../outside": {"title": "OUT", "body": "Out."},
+	})
+	require.ErrorContains(t, err, "unsupported locale")
 }
