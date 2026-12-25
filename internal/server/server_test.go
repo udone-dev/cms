@@ -421,3 +421,40 @@ func TestNew_Host(t *testing.T) {
 		})
 	}
 }
+
+func TestNew_SetAuthor(t *testing.T) {
+	tests := map[string]struct {
+		author     string
+		signedIn   bool
+		wantStatus int
+		wantAuthor string
+	}{
+		"a listed author":  {author: "taro", signedIn: true, wantStatus: http.StatusOK, wantAuthor: "taro"},
+		"nobody":           {author: "", signedIn: true, wantStatus: http.StatusOK, wantAuthor: ""},
+		"an unlisted name": {author: "jiro", signedIn: true, wantStatus: http.StatusBadRequest, wantAuthor: "hanako"},
+		"not signed in":    {author: "taro", signedIn: false, wantStatus: http.StatusUnauthorized, wantAuthor: "hanako"},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fa := &fakeAuth{user: &auth.User{ID: "u1", Role: "editor", Author: "hanako"}, token: "valid-sess"}
+			sch := testServerSchema()
+			sch.Authors = []schema.Author{{ID: "hanako", Name: "Hanako"}, {ID: "taro", Name: "Taro"}}
+			h, err := New(Config{Schema: sch, Store: &fakeStore{}, Auth: fa})
+			require.NoError(t, err)
+
+			body, err := json.Marshal(map[string]string{"author": tt.author})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPut, "/api/auth/me/author", bytes.NewReader(body))
+			req.Header.Set(csrfHeaderName, csrfHeaderValue)
+			if tt.signedIn {
+				req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "valid-sess"})
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			assert.Equal(t, tt.wantStatus, rec.Code)
+			assert.Equal(t, tt.wantAuthor, fa.user.Author)
+		})
+	}
+}

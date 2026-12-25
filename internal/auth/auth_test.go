@@ -214,3 +214,31 @@ func TestService_BeginPasskeyLogin(t *testing.T) {
 	assert.NotEmpty(t, loginID)
 	assert.NotEmpty(t, loginOpts.Response.Challenge)
 }
+
+func TestService_SetAuthor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	svc, mailer, _ := testAuthService(t)
+	user, err := svc.EnsureUser(ctx, "hanako@example.com", "editor")
+	require.NoError(t, err)
+	other, err := svc.EnsureUser(ctx, "taro@example.com", "editor")
+	require.NoError(t, err)
+
+	require.NoError(t, svc.SetAuthor(ctx, user.ID, "hanako"))
+
+	stored, err := svc.EnsureUser(ctx, "hanako@example.com", "editor")
+	require.NoError(t, err)
+	assert.Equal(t, "hanako", stored.Author)
+	unchanged, err := svc.EnsureUser(ctx, other.Email, "editor")
+	require.NoError(t, err)
+	assert.Empty(t, unchanged.Author)
+
+	require.NoError(t, svc.RequestMagicLink(ctx, user.Email))
+	token, signedIn, err := svc.VerifyMagicLink(ctx, extractToken(t, mailer.messages()[0].link))
+	require.NoError(t, err)
+	assert.Equal(t, "hanako", signedIn.Author)
+	session, err := svc.AuthenticateSession(ctx, token)
+	require.NoError(t, err)
+	assert.Equal(t, "hanako", session.Author)
+}

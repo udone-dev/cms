@@ -1,4 +1,4 @@
-# udone-cms
+# UdoneCMS
 
 A lightweight, standalone Go single-binary CMS designed for static sites and the [Udone](https://udone.dev) ecosystem.
 
@@ -15,45 +15,68 @@ curl -fsSL https://cms.udone.dev/install.sh | sh      # macOS, Linux
 irm https://cms.udone.dev/install.ps1 | iex           # Windows (PowerShell)
 ```
 
-The installer puts the binary from the [latest release](https://github.com/udone-dev/cms/releases/latest) in `~/.udone/bin`, after checking it against the release's `SHA256SUMS`. Set `UDONE_CMS_VERSION` to install another version. With Go, `go install github.com/udone-dev/cms/cmd/udone-cms@latest` works too.
+The installer puts the binary from the [latest release](https://github.com/udone-dev/cms/releases/latest) in `~/.udone/bin`, after checking it against the release's `SHA256SUMS`. Set `UDONE_CMS_VERSION` to install another version. With Go, `go install github.com/udone-dev/cms/cmd/udonecms@latest` works too.
 
 ## Quick start
 
-Local editing (no login required):
+In your site's `admin/config.yml`, say how the site is built and what to edit:
 
-```bash
-udone-cms \
-  -root /path/to/site \
-  -config admin/config.yml \
-  -build "udone build" \
-  -dist dist \
-  -addr 127.0.0.1:4199
+```yaml
+build:
+  command: udone build   # run on publish and draft preview; any shell command
+  output: dist           # what it writes, inside the site
+
+collections:
+  - name: posts
+    folder: content/posts
+    create: true
+    fields:
+      - { name: title, widget: string }
+      - { name: body, widget: markdown }
 ```
 
-With email magic-link + Passkey auth (in local dev, magic links are logged to stderr unless `-smtp-host` is configured):
+Then, in the site's folder:
 
 ```bash
-udone-cms \
-  -root /path/to/site \
-  -config admin/config.yml \
-  -build "udone build" \
-  -dist dist \
-  -auth \
-  -admin-email you@example.com \
-  -addr 127.0.0.1:4199
+udonecms serve
 ```
+
+There is no login on your own machine. For email magic-link + Passkey auth, name the first admin (in local dev, magic links are logged to stderr unless `-smtp-host` is configured):
+
+```bash
+udonecms serve -admin-email you@example.com
+```
+
+`build.command` runs in your shell, as an npm script would: `udonecms serve` prints it at startup, so look at it before editing a repository you do not trust.
 
 Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated draft builds, and `/preview/` for the live built site.
 
-## Flags
+## Authors
+
+List the people who write, and give a collection an `authors` field:
+
+```yaml
+authors:
+  - { id: hanako, name: Hanako Yamada }
+  - { id: taro, name: Taro Sato }
+
+collections:
+  - name: posts
+    fields:
+      - { name: authors, widget: authors, required: false, i18n: duplicate }
+```
+
+Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides how to show them. Everyone picks who they are once, under "You write as": with sign-in it is kept with the account, without it in the browser. New entries then start with that author. Co-authors are added by hand; editing an entry does not make anyone its author.
+
+## Flags of `udonecms serve`
 
 | Flag | Default | Description |
 |---|---|---|
 | `-root` | `.` | Site repository root directory |
 | `-config` | `admin/config.yml` | Path to CMS config relative to `-root` |
 | `-addr` | `127.0.0.1:4199` | HTTP listen address |
-| `-build` | `""` | Optional shell command run on publish and draft preview |
-| `-dist` | `""` | Optional built output directory relative to `-root`, served at `/preview/` |
+| `-build` | `build.command` | Shell command run on publish and draft preview (empty turns it off) |
+| `-dist` | `build.output` | Built output directory relative to `-root`, served at `/preview/` |
 | `-commit` | `true` | Automatically commit published changes to local Git |
 | `-push` | `false` | Automatically run `git push` after committing published changes |
 | `-db` | `.udone-cms.db` | SQLite database path (empty disables drafts and auth) |
@@ -73,15 +96,15 @@ Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated dr
 - `internal/server` — JSON API, CSRF guard, session middleware, embedded admin UI, `/preview/`, and `/draft-preview/`.
 - `web/` — Strict TypeScript + semantic CSS admin UI (`marked` + `DOMPurify` in-browser preview), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
 - `internal/ui` — Built admin UI assets embedded into the binary via `go:embed`.
-- `cmd/udone-cms` — CLI entrypoint with graceful shutdown.
+- `cmd/udonecms` — CLI entrypoint with graceful shutdown.
 
 See [docs/design-system.md](./docs/design-system.md) for the admin UI stylesheet architecture (`@layer` + `:root` design tokens, no Tailwind).
 
 ## Commands
 
-- `udone-cms` — Run the CMS HTTP server (flags below).
-- `udone-cms types [-root .] [-config admin/config.yml] [-out path]` — Generate TypeScript `.d.ts` interfaces from the CMS schema.
-- `udone-cms version` — Print the version and build date.
+- `udonecms serve` — Serve the editor (flags above).
+- `udonecms types [-root .] [-config admin/config.yml] [-out path]` — Generate TypeScript `.d.ts` interfaces from the CMS schema.
+- `udonecms version` — Print the version and build date.
 
 ## Releases
 
@@ -104,7 +127,7 @@ After publishing, it runs the installers in [`install/`](./install) against the 
 
 - **Milestone 1 (done):** `config.yml` compat subset → `Schema IR`, `LocalGitStore` + auto-commit + build hook, embedded Admin UI, `/preview/`.
 - **Milestone 2 (done):** Pure-Go SQLite, email magic-link + Passkey (WebAuthn) auth, CSRF guard, isolated draft → preview → publish workflow, optional remote `git push`.
-- **Milestone 3 (in progress):** `udone-cms types` TypeScript `.d.ts` generation (done), public OSS release (MIT, done), optional `GitHubAPIStore` / PR review mode.
+- **Milestone 3 (in progress):** `udonecms types` TypeScript `.d.ts` generation (done), public OSS release (MIT, done), optional `GitHubAPIStore` / PR review mode.
 
 ## License
 

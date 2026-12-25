@@ -1,16 +1,16 @@
 #!/bin/sh
-# Installs udone-cms: curl -fsSL https://cms.udone.dev/install.sh | sh
+# Installs udonecms: curl -fsSL https://cms.udone.dev/install.sh | sh
 #
 # It downloads the binary for this system from the GitHub release, checks it
 # against the release's SHA256SUMS, and puts it in ~/.udone/bin,
 # where udone is.
 #
-#   UDONE_CMS_VERSION   a version such as 0.1.0 (default: the latest release)
+#   UDONE_CMS_VERSION   a version from 0.2.0 on (default: the latest release)
 #   UDONE_INSTALL       where to install (default: ~/.udone)
 set -eu
 
 fail() {
-	echo "udone-cms install: $*" >&2
+	echo "udonecms install: $*" >&2
 	exit 1
 }
 
@@ -31,7 +31,7 @@ main() {
 	arm64 | aarch64) arch=arm64 ;;
 	*) fail "unsupported processor $(uname -m)" ;;
 	esac
-	asset="udone-cms-$os-$arch"
+	asset="udonecms-$os-$arch"
 
 	if [ -n "${UDONE_CMS_VERSION:-}" ]; then
 		base="https://github.com/$repo/releases/download/v${UDONE_CMS_VERSION#v}"
@@ -59,9 +59,9 @@ main() {
 
 	mkdir -p "$bin_dir"
 	chmod +x "$tmp/$asset"
-	mv "$tmp/$asset" "$bin_dir/udone-cms"
-	echo "Installed $("$bin_dir/udone-cms" version) to $bin_dir/udone-cms"
-	echo "To verify where it was built: gh attestation verify $bin_dir/udone-cms --repo $repo"
+	mv "$tmp/$asset" "$bin_dir/udonecms"
+	echo "Installed $("$bin_dir/udonecms" version) to $bin_dir/udonecms"
+	echo "To verify where it was built: gh attestation verify $bin_dir/udonecms --repo $repo"
 
 	case ":$PATH:" in
 	*":$bin_dir:"*) ;;
@@ -80,7 +80,10 @@ main() {
 		;;
 	esac
 
-	echo "Get started: cd my-site && udone-cms"
+	if [ -e "$bin_dir/udone-cms" ]; then
+		echo "udone-cms is now udonecms; you can delete $bin_dir/udone-cms"
+	fi
+	echo "Get started: cd my-site && udonecms serve"
 }
 
 main

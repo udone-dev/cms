@@ -1,8 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [v0.2.0] - 2026-12-25
 
+- **Breaking:** the command is `udonecms`, and the editor starts with `udonecms serve`. `udone-cms` is no longer released: delete it after installing this version. Drafts and accounts in `.udone-cms.db` are kept.
+- Authors: list them in `config.yml` and give a collection a field with the `authors` widget. A new entry names whoever writes it, by account or, without sign-in, by browser; co-authors are added in the editor. `udonecms types` writes the IDs as a union.
+- `build.command` and `build.output` in `config.yml` say how the site is built. `-build` and `-dist` still work, and win over them.
 - The admin UI is built with udone 0.7.0.
+- **Fixed: text could be lost after a save.** What was typed after Save Draft or Publish was on screen but not in the next save, which said it had saved. So was what was typed while a save was under way, and it was no longer marked Unsaved.
+- Fixed: a field shared by every language, as a date, went to the others only on a save. Changed in one language and not saved, it was put back by saving another.
+- Fixed: saving one language took away the Unsaved mark of the others, so leaving the entry discarded their changes without asking.
 
 ## [v0.1.1] - 2026-12-23
 

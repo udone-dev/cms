@@ -1,4 +1,4 @@
-// Command udone-cms runs the standalone lightweight CMS server for static sites.
+// Command udonecms serves an editor for the Markdown content of a static site.
 package main
 
 import (
@@ -47,9 +47,9 @@ func installedVersion(linked string, info *debug.BuildInfo) string {
 
 func formatVersion(ver, buildDate string) string {
 	if buildDate != "" {
-		return fmt.Sprintf("udone-cms %s (%s)", ver, buildDate)
+		return fmt.Sprintf("udonecms %s (%s)", ver, buildDate)
 	}
-	return fmt.Sprintf("udone-cms %s", ver)
+	return fmt.Sprintf("udonecms %s", ver)
 }
 
 type errWriter struct {
@@ -65,7 +65,7 @@ func (ew *errWriter) printf(format string, args ...any) {
 }
 
 func runTypes(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("udone-cms types", flag.ContinueOnError)
+	fs := flag.NewFlagSet("udonecms types", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	rootDir := fs.String("root", ".", "site repository root directory")
@@ -107,30 +107,69 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
-		fmt.Fprintf(os.Stderr, "udone-cms: %v\n", err)
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintf(os.Stderr, "udonecms: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr error) {
-	if len(args) > 0 && (args[0] == "version" || args[0] == "-version" || args[0] == "--version") {
+const usage = `udonecms edits the Markdown content of a static site.
+
+Usage: udonecms <command> [flags]
+
+  serve     serve the editor, at http://127.0.0.1:4199 unless -addr says otherwise
+  types     write TypeScript types for the content that admin/config.yml describes
+  version   print the version
+
+Run "udonecms <command> -h" for a command's flags.
+`
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 {
+		_, err := io.WriteString(stdout, usage)
+		return err
+	}
+	switch args[0] {
+	case "serve":
+		return runServe(ctx, args[1:], stdout, stderr)
+	case "types":
+		return runTypes(args[1:], stdout, stderr)
+	case "version", "-version", "--version":
 		info, _ := debug.ReadBuildInfo()
 		_, err := fmt.Fprintln(stdout, formatVersion(installedVersion(version, info), date))
 		return err
+	case "help", "-h", "-help", "--help":
+		_, err := io.WriteString(stdout, usage)
+		return err
+	default:
+		return fmt.Errorf("unknown command %q; run \"udonecms help\" for the commands", args[0])
 	}
-	if len(args) > 0 && args[0] == "types" {
-		return runTypes(args[1:], stdout, stderr)
-	}
+}
 
-	fs := flag.NewFlagSet("udone-cms", flag.ContinueOnError)
+// buildSettings is the build command and output directory in effect: a flag that
+// was given, even as empty, wins over the config file.
+func buildSettings(fs *flag.FlagSet, flags, config schema.Build) schema.Build {
+	out := config
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "build":
+			out.Command = flags.Command
+		case "dist":
+			out.Output = flags.Output
+		}
+	})
+	return out
+}
+
+func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr error) {
+	fs := flag.NewFlagSet("udonecms serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
 	rootDir := fs.String("root", ".", "site repository root directory")
 	configRel := fs.String("config", "admin/config.yml", "path to CMS config relative to -root")
 	addr := fs.String("addr", "127.0.0.1:4199", "HTTP listen address")
-	buildCmd := fs.String("build", "", "optional build command executed on publish/preview (e.g. \"udone build\")")
-	distRel := fs.String("dist", "", "optional built output directory relative to -root, served at /preview/")
+	buildCmd := fs.String("build", "", "build command run on publish and preview, in place of the config's build.command")
+	distRel := fs.String("dist", "", "built output directory relative to -root, in place of the config's build.output")
 	autoCommit := fs.Bool("commit", true, "automatically commit published changes to local Git")
 	autoPush := fs.Bool("push", false, "automatically git push after committing published changes")
 	siteID := fs.String("site-id", "default", "site identifier")
@@ -167,6 +206,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	if err != nil {
 		return fmt.Errorf("parse config %q: %w", cfgPath, err)
 	}
+
+	build := buildSettings(fs, schema.Build{Command: *buildCmd, Output: *distRel}, sch.Build)
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
@@ -234,8 +275,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	}
 
 	draftPreviewDir := ""
-	if *buildCmd != "" && draftStore != nil {
-		draftPreviewDir = filepath.Join(os.TempDir(), "udone-cms-draft-"+*siteID)
+	if build.Command != "" && draftStore != nil {
+		draftPreviewDir = filepath.Join(os.TempDir(), "udonecms-draft-"+*siteID)
 		if err := os.MkdirAll(draftPreviewDir, 0o755); err != nil {
 			return fmt.Errorf("create draft preview dir: %w", err)
 		}
@@ -247,9 +288,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 		Schema:          sch,
 		AutoCommit:      *autoCommit,
 		AutoPush:        *autoPush,
-		BuildCmd:        *buildCmd,
+		BuildCmd:        build.Command,
 		DraftPreviewDir: draftPreviewDir,
-		DistRelDir:      *distRel,
+		DistRelDir:      build.Output,
 		Logger:          logger,
 	})
 	if err != nil {
@@ -260,11 +301,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	}()
 
 	distDir := ""
-	if *distRel != "" {
-		if filepath.IsAbs(*distRel) {
-			distDir = *distRel
+	if build.Output != "" {
+		if filepath.IsAbs(build.Output) {
+			distDir = build.Output
 		} else {
-			distDir = filepath.Join(absRoot, *distRel)
+			distDir = filepath.Join(absRoot, build.Output)
 		}
 	}
 
@@ -379,10 +420,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) (retErr e
 	}()
 
 	ew := &errWriter{w: stdout}
-	ew.printf("udone-cms listening on %s/\n", originURL)
+	ew.printf("udonecms listening on %s/\n", originURL)
 	ew.printf("  root:   %s\n", absRoot)
 	ew.printf("  config: %s\n", cfgPath)
 	ew.printf("  auth:   %v\n", authOn)
+	if build.Command != "" {
+		ew.printf("  build:  %s\n", build.Command)
+	}
 	if previewURL != "" {
 		ew.printf("  preview: %s\n", previewURL)
 	}

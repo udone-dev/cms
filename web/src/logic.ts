@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
-import type { Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
+import type { Author, Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
 
 export interface TransportResponse {
   readonly ok: boolean;
@@ -374,27 +374,43 @@ export function generateDefaultSlug(now: Date, randomHex: string): string {
   return suffix !== "" ? `${datePart}-${suffix}` : datePart;
 }
 
-export function syncDuplicateFields(
-  fields: readonly Field[],
-  localesData: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
-  sourceLocale: string,
-): Record<string, Record<string, unknown>> {
-  const source = localesData[sourceLocale];
-  const duplicateNames = fields
-    .filter((f) => f.i18n === "duplicate")
-    .map((f) => f.name);
+/** The author IDs an entry holds; anything else in the file is left out. */
+export function authorIds(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+}
 
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const [loc, doc] of Object.entries(localesData)) {
-    const cloned: Record<string, unknown> = structuredClone({ ...doc });
-    if (source !== undefined && loc !== sourceLocale) {
-      for (const name of duplicateNames) {
-        if (name in source) {
-          cloned[name] = structuredClone(source[name]);
-        }
-      }
-    }
-    out[loc] = cloned;
+/** An ID the config no longer lists is shown as it is. */
+export function authorName(authors: readonly Author[], id: string): string {
+  return authors.find((author) => author.id === id)?.name ?? id;
+}
+
+/** What a new entry starts with: its authors fields name the one who writes it. */
+export function newEntryDoc(
+  fields: readonly Field[],
+  authors: readonly Author[],
+  me: string,
+): Record<string, unknown> {
+  if (!authors.some((author) => author.id === me)) return {};
+  return Object.fromEntries(
+    fields.filter((field) => field.widget === "authors").map((field) => [field.name, [me]]),
+  );
+}
+
+/**
+ * Copies the fields that every locale shares from the source locale's document
+ * into the others', in place: the form's inputs hold on to the documents, so
+ * none may be replaced while an entry is open.
+ */
+export function shareDuplicateFields(
+  fields: readonly Field[],
+  localesData: Readonly<Record<string, Record<string, unknown>>>,
+  sourceLocale: string,
+): void {
+  const source = localesData[sourceLocale];
+  if (source === undefined) return;
+  const shared = fields.filter((f) => f.i18n === "duplicate" && f.name in source);
+  for (const doc of Object.values(localesData)) {
+    if (doc === source) continue;
+    for (const { name } of shared) doc[name] = structuredClone(source[name]);
   }
-  return out;
 }

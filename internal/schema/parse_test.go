@@ -100,6 +100,65 @@ collections:
 			yaml:    "collections: [unclosed",
 			wantErr: "parse config yaml",
 		},
+		"build and authors": {
+			yaml: `
+build:
+  command: udone build
+  output: dist
+authors:
+  - { id: hanako, name: 山田 花子 }
+  - { id: taro }
+collections:
+  - name: posts
+    folder: content/posts
+    fields:
+      - { name: authors, widget: authors, required: false }
+`,
+			check: func(t *testing.T, s *Schema) {
+				assert.Equal(t, Build{Command: "udone build", Output: "dist"}, s.Build)
+				assert.Equal(t, []Author{{ID: "hanako", Name: "山田 花子"}, {ID: "taro", Name: "taro"}}, s.Authors)
+				assert.Equal(t, []string{"hanako", "taro"}, s.Collections[0].Fields[0].Options)
+				assert.True(t, s.HasAuthor("taro"))
+				assert.False(t, s.HasAuthor("jiro"))
+			},
+		},
+		"build output outside the site": {
+			yaml:    "build: { output: ../elsewhere }",
+			wantErr: "build.output must be a directory inside the site",
+		},
+		"build output is the site itself": {
+			yaml:    "build: { output: . }",
+			wantErr: "build.output must be a directory inside the site",
+		},
+		"author without an id": {
+			yaml:    "authors: [{ name: Hanako }]",
+			wantErr: "author id must not be empty",
+		},
+		"duplicate author": {
+			yaml:    "authors: [{ id: a }, { id: a }]",
+			wantErr: `duplicate author id "a"`,
+		},
+		"authors field without authors": {
+			yaml: `
+collections:
+  - name: posts
+    folder: content/posts
+    fields:
+      - { name: by, widget: authors }
+`,
+			wantErr: `field "by" needs the config to list authors`,
+		},
+		"nested authors field": {
+			yaml: `
+authors: [{ id: a }]
+collections:
+  - name: posts
+    folder: content/posts
+    fields:
+      - { name: meta, widget: object, fields: [{ name: by, widget: authors }] }
+`,
+			wantErr: "an authors field cannot be nested",
+		},
 		"missing collection name": {
 			yaml: `
 collections:
@@ -154,6 +213,7 @@ func TestValidateEntry(t *testing.T) {
 		Fields: []Field{
 			{Name: "title", Widget: "string", Required: true},
 			{Name: "news", Widget: "list", Required: false},
+			{Name: "authors", Widget: "authors", Required: false, Options: []string{"hanako", "taro"}},
 		},
 	}
 
@@ -163,6 +223,20 @@ func TestValidateEntry(t *testing.T) {
 	}{
 		"valid with optional omitted": {
 			data: map[string]any{"title": "FOALK"},
+		},
+		"listed authors": {
+			data: map[string]any{"title": "FOALK", "authors": []any{"taro", "hanako"}},
+		},
+		"no authors": {
+			data: map[string]any{"title": "FOALK", "authors": []any{}},
+		},
+		"unlisted author": {
+			data:    map[string]any{"title": "FOALK", "authors": []any{"hanako", "jiro"}},
+			wantErr: `field "authors" names jiro`,
+		},
+		"authors not a list": {
+			data:    map[string]any{"title": "FOALK", "authors": "hanako"},
+			wantErr: `field "authors" must be a list of authors`,
 		},
 		"missing required string": {
 			data:    map[string]any{"news": []any{}},

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/udone-dev/cms/internal/schema"
 )
 
 func TestRun_NoAuthDisablesAuth(t *testing.T) {
@@ -39,6 +42,7 @@ func TestRun_NoAuthDisablesAuth(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- run(ctx, []string{
+			"serve",
 			"-root", dir,
 			"-config", "admin/config.yml",
 			"-db", "",
@@ -103,17 +107,70 @@ func TestRun_Types(t *testing.T) {
 	assert.Contains(t, stdout.String(), "export interface Collections {")
 }
 
+func TestRun_Commands(t *testing.T) {
+	tests := map[string]struct {
+		args       []string
+		wantStdout string
+		wantErr    string
+	}{
+		"no command prints the usage": {args: nil, wantStdout: "Usage: udonecms <command>"},
+		"help prints the usage":       {args: []string{"help"}, wantStdout: "Usage: udonecms <command>"},
+		"flags without a command":     {args: []string{"-root", "."}, wantErr: `unknown command "-root"`},
+		"unknown command":             {args: []string{"edit"}, wantErr: `unknown command "edit"`},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			var stdout, stderr bytes.Buffer
+			err := run(ctx, tt.args, &stdout, &stderr)
+			if tt.wantErr != "" {
+				assert.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Contains(t, stdout.String(), tt.wantStdout)
+		})
+	}
+}
+
+func TestBuildSettings(t *testing.T) {
+	config := schema.Build{Command: "udone build", Output: "dist"}
+	tests := map[string]struct {
+		args []string
+		want schema.Build
+	}{
+		"the config applies without flags":  {args: nil, want: config},
+		"flags win":                         {args: []string{"-build", "make", "-dist", "out"}, want: schema.Build{Command: "make", Output: "out"}},
+		"one flag keeps the other":          {args: []string{"-build", "make"}, want: schema.Build{Command: "make", Output: "dist"}},
+		"an empty flag turns the build off": {args: []string{"-build", ""}, want: schema.Build{Output: "dist"}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			fs := flag.NewFlagSet("test", flag.ContinueOnError)
+			command := fs.String("build", "", "")
+			output := fs.String("dist", "", "")
+			require.NoError(t, fs.Parse(tt.args))
+
+			assert.Equal(t, tt.want, buildSettings(fs, schema.Build{Command: *command, Output: *output}, config))
+		})
+	}
+}
+
 func TestFormatVersion(t *testing.T) {
 	tests := map[string]struct {
 		ver       string
 		buildDate string
 		want      string
 	}{
-		"dev without date": {ver: "dev", buildDate: "", want: "udone-cms dev"},
+		"dev without date": {ver: "dev", buildDate: "", want: "udonecms dev"},
 		"release with date": {
 			ver:       "0.1.0",
 			buildDate: "2026-12-23",
-			want:      "udone-cms 0.1.0 (2026-12-23)",
+			want:      "udonecms 0.1.0 (2026-12-23)",
 		},
 	}
 
@@ -161,7 +218,7 @@ func TestRun_Version(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := run(ctx, []string{tt.arg}, &stdout, &stderr)
 			require.NoError(t, err)
-			assert.Regexp(t, `^udone-cms \S+\n$`, stdout.String())
+			assert.Regexp(t, `^udonecms \S+\n$`, stdout.String())
 		})
 	}
 }

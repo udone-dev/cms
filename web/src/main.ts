@@ -1,5 +1,7 @@
 import {
   ApiClient,
+  authorIds,
+  authorName,
   base64urlToBytes,
   buildEntryFilePath,
   buildEntryPublicUrl,
@@ -15,6 +17,7 @@ import {
   getLocaleStatus,
   insertAtCursor,
   isRecord,
+  newEntryDoc,
   normalizeDateInput,
   renderMarkdownPreview,
   renderSummaryTemplate,
@@ -22,7 +25,7 @@ import {
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
-  syncDuplicateFields,
+  shareDuplicateFields,
   wrapSelection,
 } from "./logic.ts";
 import type {
@@ -46,7 +49,6 @@ interface AppState {
   collection: Collection | null;
   slug: string | null;
   isNew: boolean;
-  dirty: boolean;
   hasDraft: boolean;
   draftsEnabled: boolean;
   draftPreviewEnabled: boolean;
@@ -54,6 +56,8 @@ interface AppState {
   previewUrl: string;
   authEnabled: boolean;
   user: UserInfo | null;
+  /** The author new entries name: the account's, or this browser's without sign-in. */
+  me: string;
   locales: readonly string[];
   activeLocale: string;
   publishedLocales: readonly string[];
@@ -72,7 +76,6 @@ const state: AppState = {
   collection: null,
   slug: null,
   isNew: false,
-  dirty: false,
   hasDraft: false,
   draftsEnabled: false,
   draftPreviewEnabled: false,
@@ -80,6 +83,7 @@ const state: AppState = {
   previewUrl: "",
   authEnabled: false,
   user: null,
+  me: "",
   locales: [],
   activeLocale: "default",
   publishedLocales: [],
@@ -94,6 +98,8 @@ const state: AppState = {
 };
 
 const api = new ApiClient();
+
+const localAuthorKey = "udonecms:author";
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -118,6 +124,8 @@ const els = {
   draftsOnly: requireElement<HTMLInputElement>("drafts-only"),
   newEntryBtn: requireElement<HTMLButtonElement>("new-entry-btn"),
   previewLink: requireElement<HTMLAnchorElement>("preview-link"),
+  authorPanel: requireElement<HTMLElement>("author-panel"),
+  authorSelect: requireElement<HTMLSelectElement>("author-select"),
   userPanel: requireElement<HTMLElement>("user-panel"),
   userEmail: requireElement<HTMLElement>("user-email"),
   addPasskeyBtn: requireElement<HTMLButtonElement>("add-passkey-btn"),
@@ -202,18 +210,37 @@ function clearStatus(): void {
   els.statusBanner.hidden = true;
 }
 
+/**
+ * The number of the last edit in each locale that no save has: a save is of one
+ * locale, and of what it had when it was sent.
+ */
+const unsaved = new Map<string, number>();
+let edits = 0;
+
 function markDirty(): void {
-  state.dirty = true;
+  unsaved.set(state.activeLocale, ++edits);
+  // As it is edited, not when it is saved: the other locales may be shown, or
+  // saved, before this one is.
+  if (state.collection !== null) {
+    shareDuplicateFields(state.collection.fields, state.data, state.activeLocale);
+  }
   els.dirtyIndicator.hidden = false;
 }
 
+/** Nothing of the entry is unsaved, as when another is opened. */
 function clearDirty(): void {
-  state.dirty = false;
+  unsaved.clear();
   els.dirtyIndicator.hidden = true;
 }
 
+/** The locale is saved as it was at that edit; what was typed since is not. */
+function markSaved(locale: string, edit: number | undefined): void {
+  if (unsaved.get(locale) === edit) unsaved.delete(locale);
+  els.dirtyIndicator.hidden = unsaved.size === 0;
+}
+
 function confirmDiscardUnsaved(): boolean {
-  if (!state.dirty) return true;
+  if (unsaved.size === 0) return true;
   return confirm("You have unsaved changes. Discard them and switch?");
 }
 
@@ -278,6 +305,10 @@ async function init(): Promise<void> {
 
     const schema = await api.requestJSON<Schema>("/api/schema");
     state.schema = schema;
+    state.me = state.authEnabled
+      ? state.user?.author ?? ""
+      : localStorage.getItem(localAuthorKey) ?? "";
+    renderAuthorPanel();
     renderCollections();
     const first = schema.collections[0];
     if (first !== undefined) {
@@ -458,6 +489,34 @@ async function logout(): Promise<void> {
   location.reload();
 }
 
+function renderAuthorPanel(): void {
+  const authors = state.schema?.authors ?? [];
+  els.authorPanel.hidden = authors.length === 0;
+  els.authorSelect.replaceChildren(
+    el("option", { value: "" }, "No one"),
+    ...authors.map((author) =>
+      el("option", { value: author.id, selected: author.id === state.me }, author.name)
+    ),
+  );
+}
+
+async function chooseAuthor(author: string): Promise<void> {
+  try {
+    if (state.authEnabled) {
+      await api.requestJSON<{ author: string }>("/api/auth/me/author", {
+        method: "PUT",
+        body: JSON.stringify({ author }),
+      });
+    } else {
+      localStorage.setItem(localAuthorKey, author);
+    }
+    state.me = author;
+  } catch (err) {
+    showStatus(errorMessage(err), "err");
+    renderAuthorPanel();
+  }
+}
+
 function renderCollections(): void {
   const schema = state.schema;
   if (schema === null) return;
@@ -502,6 +561,7 @@ async function selectCollection(name: string): Promise<void> {
   } else {
     state.slug = null;
     state.data = {};
+    clearDirty();
     els.entryTitle.textContent = col.label || col.name;
     els.entryBadge.hidden = true;
     els.entryMeta.textContent = "No entries yet";
@@ -601,9 +661,13 @@ function startNewEntry(): void {
   state.compareLocale = null;
   state.data = {};
   for (const loc of state.locales) {
-    ensureLocaleDoc(loc);
+    Object.assign(
+      ensureLocaleDoc(loc),
+      newEntryDoc(state.collection?.fields ?? [], state.schema?.authors ?? [], state.me),
+    );
   }
   state.activeLocale = state.locales[0] ?? "default";
+  clearDirty();
   markDirty();
   renderEditor();
   const firstInput = els.form.querySelector('input[type="text"], textarea');
@@ -756,7 +820,9 @@ function renderReferenceFieldCard(
       )
       : el("p", { class: "ref-value muted" }, "—");
   } else {
-    const text = toStringValue(val);
+    const text = field.widget === "authors"
+      ? authorIds(val).map((id) => authorName(state.schema?.authors ?? [], id)).join(", ")
+      : toStringValue(val);
     body = el("p", { class: text === "" ? "ref-value muted" : "ref-value" }, text || "—");
   }
 
@@ -1036,6 +1102,49 @@ function renderEditor(): void {
     );
   });
   els.form.replaceChildren(headerRow, ...rows);
+}
+
+function renderAuthorsInput(field: Field, container: Record<string, unknown>): HTMLElement {
+  const authors = state.schema?.authors ?? [];
+  const row = el("div", { class: "author-row" });
+
+  const setAuthors = (ids: readonly string[]): void => {
+    // An empty list, not a missing key, so that the other locales lose them too.
+    container[field.name] = ids;
+    markDirty();
+    render();
+  };
+  const render = (): void => {
+    const chosen = authorIds(container[field.name]);
+    const others = authors.filter((author) => !chosen.includes(author.id));
+    row.replaceChildren(
+      ...chosen.map((id) => {
+        const name = authorName(authors, id);
+        return el(
+          "span",
+          { class: "author-chip" },
+          name,
+          el("button", {
+            type: "button",
+            class: "author-remove",
+            "aria-label": `Remove ${name}`,
+            onClick: () => setAuthors(chosen.filter((other) => other !== id)),
+          }, "×"),
+        );
+      }),
+    );
+    if (others.length === 0) return;
+    const add = el(
+      "select",
+      { class: "author-add", "aria-label": `Add to ${field.label || field.name}` },
+      el("option", { value: "" }, "+ Add author"),
+      ...others.map((author) => el("option", { value: author.id }, author.name)),
+    );
+    add.addEventListener("change", () => setAuthors([...chosen, add.value]));
+    row.append(add);
+  };
+  render();
+  return row;
 }
 
 function renderField(
@@ -1469,6 +1578,15 @@ function renderField(
         hint,
       );
 
+    case "authors":
+      return el(
+        "div",
+        { class: wrapperClass },
+        label,
+        renderAuthorsInput(field, container),
+        hint,
+      );
+
     case "boolean":
       return el(
         "div",
@@ -1831,31 +1949,30 @@ function renderField(
 }
 
 function activeLocalePayload(): Record<string, Record<string, unknown>> {
-  const col = state.collection;
-  if (col !== null) {
-    state.data = syncDuplicateFields(col.fields, state.data, state.activeLocale);
-  }
-  const doc = ensureLocaleDoc(state.activeLocale);
-  return { [state.activeLocale]: doc };
+  return { [state.activeLocale]: ensureLocaleDoc(state.activeLocale) };
 }
 
 async function saveDraft(): Promise<void> {
   if (state.collection === null || state.slug === null) return;
   clearStatus();
+  // What is saved, whatever is shown by the time it is.
+  const { collection, slug, activeLocale: locale } = state;
+  const edit = unsaved.get(locale);
   try {
-    const colName = encodeURIComponent(state.collection.name);
+    const colName = encodeURIComponent(collection.name);
     await api.requestJSON<unknown>(
-      `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/draft`,
+      `/api/collections/${colName}/entries/${encodeURIComponent(slug)}/draft`,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ locales: activeLocalePayload() }),
       },
     );
+    if (state.collection !== collection || state.slug !== slug) return;
     state.hasDraft = true;
-    clearDirty();
-    if (!state.draftLocales.includes(state.activeLocale)) {
-      state.draftLocales = [...state.draftLocales, state.activeLocale];
+    markSaved(locale, edit);
+    if (!state.draftLocales.includes(locale)) {
+      state.draftLocales = [...state.draftLocales, locale];
     }
     updateBadgesAndActions();
     renderLocaleTabs();
@@ -1863,7 +1980,7 @@ async function saveDraft(): Promise<void> {
       `/api/collections/${colName}/entries`,
     );
     renderEntries(entries);
-    showStatus(`Draft saved (${state.activeLocale.toUpperCase()}).`, "ok");
+    showStatus(`Draft saved (${locale.toUpperCase()}).`, "ok");
   } catch (err) {
     showStatus(`Draft save failed: ${errorMessage(err)}`, "err");
   }
@@ -1953,15 +2070,18 @@ async function publishCurrent(): Promise<void> {
       state.slug = sanitizeSlugInput(state.slug) ||
         generateDefaultSlug(new Date(), randomSlugSuffix());
     }
+    // What is published, whatever is shown by the time it is.
+    const { collection, slug, activeLocale: locale } = state;
+    const edit = unsaved.get(locale);
     const payloadLocales = activeLocalePayload();
     const res = state.isNew
       ? await api.requestJSON<SaveResult>(`/api/collections/${colName}/entries`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: state.slug, locales: payloadLocales }),
+        body: JSON.stringify({ slug, locales: payloadLocales }),
       })
       : await api.requestJSON<SaveResult>(
-        `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/publish`,
+        `/api/collections/${colName}/entries/${encodeURIComponent(slug)}/publish`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -1980,17 +2100,18 @@ async function publishCurrent(): Promise<void> {
       return;
     }
 
+    if (state.collection !== collection || state.slug !== slug) return;
     state.isNew = false;
-    clearDirty();
-    state.draftLocales = state.draftLocales.filter((loc) => loc !== state.activeLocale);
+    markSaved(locale, edit);
+    state.draftLocales = state.draftLocales.filter((loc) => loc !== locale);
     state.hasDraft = state.draftLocales.length > 0;
-    if (!state.publishedLocales.includes(state.activeLocale)) {
-      state.publishedLocales = [...state.publishedLocales, state.activeLocale];
+    if (!state.publishedLocales.includes(locale)) {
+      state.publishedLocales = [...state.publishedLocales, locale];
     }
     updateBadgesAndActions();
     renderLocaleTabs();
-    renderEntryMeta(state.collection, state.slug);
-    const parts: string[] = [`Published (${state.activeLocale.toUpperCase()}).`];
+    renderEntryMeta(collection, slug);
+    const parts: string[] = [`Published (${locale.toUpperCase()}).`];
     if (res.commit) parts.push(`Commit: ${res.commit}`);
     if (res.pushed) parts.push("Pushed");
     if (res.pushError) parts.push(`Push failed: ${res.pushError}`);
@@ -2097,6 +2218,9 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
+els.authorSelect.addEventListener("change", () => {
+  void chooseAuthor(els.authorSelect.value);
+});
 els.sidebarCollapseBtn.addEventListener("click", () => {
   setSidebarCollapsed(true);
 });
@@ -2106,7 +2230,7 @@ els.sidebarExpandBtn.addEventListener("click", () => {
 els.form.addEventListener("input", () => markDirty());
 els.form.addEventListener("change", () => markDirty());
 globalThis.addEventListener("beforeunload", (e) => {
-  if (state.dirty) {
+  if (unsaved.size > 0) {
     e.preventDefault();
   }
 });

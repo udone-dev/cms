@@ -1,5 +1,5 @@
-/udone-cms
-/udone-cms.exe
+/udonecms
+/udonecms.exe
 *.exe
 .DS_Store
 coverage.out

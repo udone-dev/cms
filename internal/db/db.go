@@ -90,5 +90,18 @@ func migrate(ctx context.Context, conn *sql.DB) error {
 	if _, err := conn.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("db: apply schema: %w", err)
 	}
+
+	// Databases made before 0.2.0 have no users.author.
+	var found int
+	if err := conn.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'author'`,
+	).Scan(&found); err != nil {
+		return fmt.Errorf("db: read users columns: %w", err)
+	}
+	if found == 0 {
+		if _, err := conn.ExecContext(ctx, `ALTER TABLE users ADD COLUMN author TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("db: add users.author: %w", err)
+		}
+	}
 	return nil
 }

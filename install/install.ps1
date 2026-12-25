@@ -1,10 +1,10 @@
-# Installs udone-cms: irm https://cms.udone.dev/install.ps1 | iex
+# Installs udonecms: irm https://cms.udone.dev/install.ps1 | iex
 #
 # It downloads the Windows binary from the GitHub release, checks it against
 # the release's SHA256SUMS, and puts it in ~\.udone\bin,
 # where udone is.
 #
-#   $env:UDONE_CMS_VERSION   a version such as 0.1.0 (default: the latest release)
+#   $env:UDONE_CMS_VERSION   a version from 0.2.0 on (default: the latest release)
 #   $env:UDONE_INSTALL       where to install (default: ~\.udone)
 
 # iex runs this in the caller's session: the script block keeps its variables
@@ -22,9 +22,9 @@
   $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
     'AMD64' { 'amd64' }
     'ARM64' { 'arm64' }
-    default { throw "udone-cms install: unsupported processor $($env:PROCESSOR_ARCHITECTURE)" }
+    default { throw "udonecms install: unsupported processor $($env:PROCESSOR_ARCHITECTURE)" }
   }
-  $asset = "udone-cms-windows-$arch.exe"
+  $asset = "udonecms-windows-$arch.exe"
 
   $base = if ($env:UDONE_CMS_VERSION) {
     "https://github.com/$repo/releases/download/v$($env:UDONE_CMS_VERSION.TrimStart('v'))"
@@ -32,7 +32,7 @@
     "https://github.com/$repo/releases/latest/download"
   }
 
-  $tmp = Join-Path ([IO.Path]::GetTempPath()) ("udone-cms-" + [Guid]::NewGuid())
+  $tmp = Join-Path ([IO.Path]::GetTempPath()) ("udonecms-" + [Guid]::NewGuid())
   New-Item -ItemType Directory -Path $tmp | Out-Null
   try {
     Write-Host "Downloading $asset from $base"
@@ -46,13 +46,13 @@
       $parts = $line.Trim() -split '\s+'
       if ($parts.Count -eq 2 -and $parts[1].TrimStart('*') -eq $asset) { $expected = $parts[0] }
     }
-    if (-not $expected) { throw "udone-cms install: SHA256SUMS has no entry for $asset" }
+    if (-not $expected) { throw "udonecms install: SHA256SUMS has no entry for $asset" }
     $actual = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLower()
-    if ($actual -ne $expected.ToLower()) { throw "udone-cms install: checksum mismatch for ${asset}: expected $expected, got $actual" }
+    if ($actual -ne $expected.ToLower()) { throw "udonecms install: checksum mismatch for ${asset}: expected $expected, got $actual" }
     Write-Host 'Checksum OK'
 
     New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-    $target = Join-Path $binDir 'udone-cms.exe'
+    $target = Join-Path $binDir 'udonecms.exe'
     Move-Item -Force -Path $file -Destination $target
     Write-Host "Installed $(& $target version) to $target"
     Write-Host "To verify where it was built: gh attestation verify $target --repo $repo"
@@ -69,5 +69,7 @@
     Write-Host 'Open a new terminal for other windows to see it.'
   }
 
-  Write-Host 'Get started: cd my-site; udone-cms'
+  $old = Join-Path $binDir 'udone-cms.exe'
+  if (Test-Path $old) { Write-Host "udone-cms is now udonecms; you can delete $old" }
+  Write-Host 'Get started: cd my-site; udonecms serve'
 }

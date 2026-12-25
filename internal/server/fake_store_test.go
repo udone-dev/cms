@@ -198,6 +198,14 @@ func (f *fakeAuth) RevokeSession(_ context.Context, _ string) error {
 	return f.err
 }
 
+func (f *fakeAuth) SetAuthor(_ context.Context, _, author string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.user.Author = author
+	return nil
+}
+
 func (f *fakeAuth) PasskeyCount(_ context.Context, _ string) (int, error) {
 	return 0, f.err
 }
