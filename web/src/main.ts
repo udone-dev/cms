@@ -1,3 +1,4 @@
+import { type LiveEntry, LivePage } from "./live.ts";
 import {
   ApiClient,
   authorIds,
@@ -22,10 +23,10 @@ import {
   renderMarkdownPreview,
   renderSummaryTemplate,
   sanitizeSlugInput,
+  shareDuplicateFields,
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
-  shareDuplicateFields,
   wrapSelection,
 } from "./logic.ts";
 import type {
@@ -147,8 +148,6 @@ const els = {
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
   saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
   livePane: requireElement<HTMLElement>("live-pane"),
-  livePath: requireElement<HTMLElement>("live-path"),
-  liveNote: requireElement<HTMLElement>("live-note"),
   liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
   saveBtn: requireElement<HTMLButtonElement>("save-btn"),
@@ -229,77 +228,30 @@ function markDirty(): void {
     shareDuplicateFields(state.collection.fields, state.data, state.activeLocale);
   }
   els.dirtyIndicator.hidden = false;
-  scheduleLive();
+  livePage.follow();
 }
 
-/** How long typing pauses before the live page follows. */
-const liveDelayMs = 120;
+/** Where the site's own pages are served, or "" if they are not. */
 let liveUrl = "";
 // Beside the editor there has to be room for it; else it is a click away.
 let liveOn = matchMedia("(min-width: 1180px)").matches;
-let liveTimer: ReturnType<typeof setTimeout> | undefined;
-let liveWriting = false;
+const livePage = new LivePage(els.livePane, liveEntry);
 
-function scheduleLive(): void {
-  clearTimeout(liveTimer);
-  liveTimer = setTimeout(() => void writeLive(), liveDelayMs);
-}
-
-/** Writes the entry into the served copy of the site, whose page reloads. */
-async function writeLive(): Promise<void> {
-  if (liveUrl === "" || !liveOn || state.collection === null || !state.slug) return;
-  // One at a time, so that an older one never comes last.
-  if (liveWriting) return scheduleLive();
-  liveWriting = true;
+function liveEntry(): LiveEntry | null {
   const { collection, slug, activeLocale } = state;
-  const page = buildEntryPublicUrl(
-    liveUrl,
-    collection,
-    slug,
-    activeLocale,
-    state.schema?.i18n?.defaultLocale ?? state.locales[0],
-  ) ?? "";
-  try {
-    await api.requestJSON<unknown>(
-      `/api/collections/${encodeURIComponent(collection.name)}/entries/${encodeURIComponent(slug)}/live`,
-      {
+  if (liveUrl === "" || !liveOn || collection === null || !slug) return null;
+  const defaultLocale = state.schema?.i18n?.defaultLocale ?? state.locales[0];
+  const path = `/api/collections/${encodeURIComponent(collection.name)}/entries/${encodeURIComponent(slug)}/live`;
+  return {
+    page: buildEntryPublicUrl(liveUrl, collection, slug, activeLocale, defaultLocale) ?? "",
+    write: async () => {
+      await api.requestJSON<unknown>(path, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ locales: activeLocalePayload() }),
-      },
-    );
-    openLive(page);
-    els.liveNote.textContent = "";
-  } catch (err) {
-    // An entry half written, as with no title yet. Its own page stays as it
-    // was; another entry's would be taken for it.
-    if (liveFrame().src !== page) openLive("");
-    els.liveNote.textContent = `Not up to date: ${errorMessage(err)}`;
-  } finally {
-    liveWriting = false;
-    els.livePane.classList.toggle("stale", els.liveNote.textContent !== "");
-  }
-}
-
-function liveFrame(): HTMLIFrameElement {
-  return requireElement<HTMLIFrameElement>("live-frame");
-}
-
-/**
- * Shows the page, or none for "", in a frame of its own: the page before may be
- * about to reload for the same change, which would undo a new address in its
- * frame.
- */
-function openLive(page: string): void {
-  const frame = liveFrame();
-  if (frame.src === page) return;
-  const next = document.createElement("iframe");
-  next.id = frame.id;
-  next.className = frame.className;
-  next.title = frame.title;
-  if (page !== "") next.src = page;
-  frame.replaceWith(next);
-  els.livePath.textContent = page === "" ? "" : new URL(page).pathname;
+      });
+    },
+  };
 }
 
 function renderLive(): void {
@@ -310,7 +262,7 @@ function renderLive(): void {
   if (shown) els.previewDraftBtn.hidden = true;
   els.livePane.hidden = !shown;
   els.livePane.parentElement?.classList.toggle("live", shown);
-  if (shown) scheduleLive();
+  if (shown) livePage.follow();
 }
 
 /** Nothing of the entry is unsaved, as when another is opened. */

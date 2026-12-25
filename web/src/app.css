@@ -262,7 +262,7 @@
     background: var(--ok-fg);
   }
 
-  .live-pane.stale .live-dot {
+  .live-pane.behind .live-dot {
     background: var(--warn-fg);
   }
 
