@@ -25,7 +25,7 @@ import {
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
-  syncDuplicateFields,
+  shareDuplicateFields,
   wrapSelection,
 } from "./logic.ts";
 import type {
@@ -49,7 +49,6 @@ interface AppState {
   collection: Collection | null;
   slug: string | null;
   isNew: boolean;
-  dirty: boolean;
   hasDraft: boolean;
   draftsEnabled: boolean;
   draftPreviewEnabled: boolean;
@@ -77,7 +76,6 @@ const state: AppState = {
   collection: null,
   slug: null,
   isNew: false,
-  dirty: false,
   hasDraft: false,
   draftsEnabled: false,
   draftPreviewEnabled: false,
@@ -212,18 +210,37 @@ function clearStatus(): void {
   els.statusBanner.hidden = true;
 }
 
+/**
+ * The number of the last edit in each locale that no save has: a save is of one
+ * locale, and of what it had when it was sent.
+ */
+const unsaved = new Map<string, number>();
+let edits = 0;
+
 function markDirty(): void {
-  state.dirty = true;
+  unsaved.set(state.activeLocale, ++edits);
+  // As it is edited, not when it is saved: the other locales may be shown, or
+  // saved, before this one is.
+  if (state.collection !== null) {
+    shareDuplicateFields(state.collection.fields, state.data, state.activeLocale);
+  }
   els.dirtyIndicator.hidden = false;
 }
 
+/** Nothing of the entry is unsaved, as when another is opened. */
 function clearDirty(): void {
-  state.dirty = false;
+  unsaved.clear();
   els.dirtyIndicator.hidden = true;
 }
 
+/** The locale is saved as it was at that edit; what was typed since is not. */
+function markSaved(locale: string, edit: number | undefined): void {
+  if (unsaved.get(locale) === edit) unsaved.delete(locale);
+  els.dirtyIndicator.hidden = unsaved.size === 0;
+}
+
 function confirmDiscardUnsaved(): boolean {
-  if (!state.dirty) return true;
+  if (unsaved.size === 0) return true;
   return confirm("You have unsaved changes. Discard them and switch?");
 }
 
@@ -544,6 +561,7 @@ async function selectCollection(name: string): Promise<void> {
   } else {
     state.slug = null;
     state.data = {};
+    clearDirty();
     els.entryTitle.textContent = col.label || col.name;
     els.entryBadge.hidden = true;
     els.entryMeta.textContent = "No entries yet";
@@ -649,6 +667,7 @@ function startNewEntry(): void {
     );
   }
   state.activeLocale = state.locales[0] ?? "default";
+  clearDirty();
   markDirty();
   renderEditor();
   const firstInput = els.form.querySelector('input[type="text"], textarea');
@@ -1930,31 +1949,30 @@ function renderField(
 }
 
 function activeLocalePayload(): Record<string, Record<string, unknown>> {
-  const col = state.collection;
-  if (col !== null) {
-    state.data = syncDuplicateFields(col.fields, state.data, state.activeLocale);
-  }
-  const doc = ensureLocaleDoc(state.activeLocale);
-  return { [state.activeLocale]: doc };
+  return { [state.activeLocale]: ensureLocaleDoc(state.activeLocale) };
 }
 
 async function saveDraft(): Promise<void> {
   if (state.collection === null || state.slug === null) return;
   clearStatus();
+  // What is saved, whatever is shown by the time it is.
+  const { collection, slug, activeLocale: locale } = state;
+  const edit = unsaved.get(locale);
   try {
-    const colName = encodeURIComponent(state.collection.name);
+    const colName = encodeURIComponent(collection.name);
     await api.requestJSON<unknown>(
-      `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/draft`,
+      `/api/collections/${colName}/entries/${encodeURIComponent(slug)}/draft`,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ locales: activeLocalePayload() }),
       },
     );
+    if (state.collection !== collection || state.slug !== slug) return;
     state.hasDraft = true;
-    clearDirty();
-    if (!state.draftLocales.includes(state.activeLocale)) {
-      state.draftLocales = [...state.draftLocales, state.activeLocale];
+    markSaved(locale, edit);
+    if (!state.draftLocales.includes(locale)) {
+      state.draftLocales = [...state.draftLocales, locale];
     }
     updateBadgesAndActions();
     renderLocaleTabs();
@@ -1962,7 +1980,7 @@ async function saveDraft(): Promise<void> {
       `/api/collections/${colName}/entries`,
     );
     renderEntries(entries);
-    showStatus(`Draft saved (${state.activeLocale.toUpperCase()}).`, "ok");
+    showStatus(`Draft saved (${locale.toUpperCase()}).`, "ok");
   } catch (err) {
     showStatus(`Draft save failed: ${errorMessage(err)}`, "err");
   }
@@ -2052,15 +2070,18 @@ async function publishCurrent(): Promise<void> {
       state.slug = sanitizeSlugInput(state.slug) ||
         generateDefaultSlug(new Date(), randomSlugSuffix());
     }
+    // What is published, whatever is shown by the time it is.
+    const { collection, slug, activeLocale: locale } = state;
+    const edit = unsaved.get(locale);
     const payloadLocales = activeLocalePayload();
     const res = state.isNew
       ? await api.requestJSON<SaveResult>(`/api/collections/${colName}/entries`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: state.slug, locales: payloadLocales }),
+        body: JSON.stringify({ slug, locales: payloadLocales }),
       })
       : await api.requestJSON<SaveResult>(
-        `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/publish`,
+        `/api/collections/${colName}/entries/${encodeURIComponent(slug)}/publish`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2079,17 +2100,18 @@ async function publishCurrent(): Promise<void> {
       return;
     }
 
+    if (state.collection !== collection || state.slug !== slug) return;
     state.isNew = false;
-    clearDirty();
-    state.draftLocales = state.draftLocales.filter((loc) => loc !== state.activeLocale);
+    markSaved(locale, edit);
+    state.draftLocales = state.draftLocales.filter((loc) => loc !== locale);
     state.hasDraft = state.draftLocales.length > 0;
-    if (!state.publishedLocales.includes(state.activeLocale)) {
-      state.publishedLocales = [...state.publishedLocales, state.activeLocale];
+    if (!state.publishedLocales.includes(locale)) {
+      state.publishedLocales = [...state.publishedLocales, locale];
     }
     updateBadgesAndActions();
     renderLocaleTabs();
-    renderEntryMeta(state.collection, state.slug);
-    const parts: string[] = [`Published (${state.activeLocale.toUpperCase()}).`];
+    renderEntryMeta(collection, slug);
+    const parts: string[] = [`Published (${locale.toUpperCase()}).`];
     if (res.commit) parts.push(`Commit: ${res.commit}`);
     if (res.pushed) parts.push("Pushed");
     if (res.pushError) parts.push(`Push failed: ${res.pushError}`);
@@ -2208,7 +2230,7 @@ els.sidebarExpandBtn.addEventListener("click", () => {
 els.form.addEventListener("input", () => markDirty());
 els.form.addEventListener("change", () => markDirty());
 globalThis.addEventListener("beforeunload", (e) => {
-  if (state.dirty) {
+  if (unsaved.size > 0) {
     e.preventDefault();
   }
 });

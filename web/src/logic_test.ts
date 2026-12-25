@@ -27,7 +27,7 @@ import {
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
-  syncDuplicateFields,
+  shareDuplicateFields,
   type Transport,
   type TransportResponse,
   wrapSelection,
@@ -557,21 +557,30 @@ test("generateDefaultSlug formats local date with sanitized 6-char suffix", () =
   assertEquals(generateDefaultSlug(d, ""), "2026-01-05");
 });
 
-test("syncDuplicateFields copies duplicate fields without mutating inputs", () => {
+test("shareDuplicateFields copies the shared fields into the other locales", () => {
   const fields: readonly Field[] = [
     { name: "date", widget: "datetime", required: true, i18n: "duplicate" },
+    { name: "tags", widget: "list", required: false, i18n: "duplicate" },
     { name: "title", widget: "string", required: true, i18n: "translate" },
   ];
-  const input = {
-    ja: { date: "2026-12-23", title: "日本語" },
-    en: { date: "2026-01-01", title: "English" },
-  };
+  const ja: Record<string, unknown> = { date: "2026-12-23", title: "日本語" };
+  const en: Record<string, unknown> = { date: "2026-01-01", tags: ["kept"], title: "English" };
 
-  const synced = syncDuplicateFields(fields, input, "ja");
+  shareDuplicateFields(fields, { ja, en }, "ja");
 
-  assertEquals(synced.en?.date, "2026-12-23");
-  assertEquals(synced.en?.title, "English");
-  assertEquals(input.en.date, "2026-01-01");
+  assertEquals(en, { date: "2026-12-23", tags: ["kept"], title: "English" });
+  assertEquals(ja, { date: "2026-12-23", title: "日本語" });
+});
+
+test("shareDuplicateFields gives each locale its own copy of a list", () => {
+  const fields: readonly Field[] = [{ name: "tags", widget: "list", required: false, i18n: "duplicate" }];
+  const ja: Record<string, unknown> = { tags: ["a"] };
+  const en: Record<string, unknown> = {};
+
+  shareDuplicateFields(fields, { ja, en }, "ja");
+  (ja.tags as string[]).push("b");
+
+  assertEquals(en.tags, ["a"]);
 });
 
 const authors = [{ id: "hanako", name: "山田 花子" }, { id: "taro", name: "Taro" }];

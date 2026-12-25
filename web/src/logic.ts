@@ -396,27 +396,21 @@ export function newEntryDoc(
   );
 }
 
-export function syncDuplicateFields(
+/**
+ * Copies the fields that every locale shares from the source locale's document
+ * into the others', in place: the form's inputs hold on to the documents, so
+ * none may be replaced while an entry is open.
+ */
+export function shareDuplicateFields(
   fields: readonly Field[],
-  localesData: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  localesData: Readonly<Record<string, Record<string, unknown>>>,
   sourceLocale: string,
-): Record<string, Record<string, unknown>> {
+): void {
   const source = localesData[sourceLocale];
-  const duplicateNames = fields
-    .filter((f) => f.i18n === "duplicate")
-    .map((f) => f.name);
-
-  const out: Record<string, Record<string, unknown>> = {};
-  for (const [loc, doc] of Object.entries(localesData)) {
-    const cloned: Record<string, unknown> = structuredClone({ ...doc });
-    if (source !== undefined && loc !== sourceLocale) {
-      for (const name of duplicateNames) {
-        if (name in source) {
-          cloned[name] = structuredClone(source[name]);
-        }
-      }
-    }
-    out[loc] = cloned;
+  if (source === undefined) return;
+  const shared = fields.filter((f) => f.i18n === "duplicate" && f.name in source);
+  for (const doc of Object.values(localesData)) {
+    if (doc === source) continue;
+    for (const { name } of shared) doc[name] = structuredClone(source[name]);
   }
-  return out;
 }
