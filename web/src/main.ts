@@ -1,3 +1,4 @@
+import { type LiveEntry, LivePage } from "./live.ts";
 import {
   ApiClient,
   authorIds,
@@ -22,10 +23,10 @@ import {
   renderMarkdownPreview,
   renderSummaryTemplate,
   sanitizeSlugInput,
+  shareDuplicateFields,
   swapCompareLocales,
   switchActiveLocale,
   switchCompareLocale,
-  shareDuplicateFields,
   wrapSelection,
 } from "./logic.ts";
 import type {
@@ -146,6 +147,8 @@ const els = {
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
   saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
+  livePane: requireElement<HTMLElement>("live-pane"),
+  liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
   saveBtn: requireElement<HTMLButtonElement>("save-btn"),
   statusBanner: requireElement<HTMLElement>("status-banner"),
@@ -225,6 +228,41 @@ function markDirty(): void {
     shareDuplicateFields(state.collection.fields, state.data, state.activeLocale);
   }
   els.dirtyIndicator.hidden = false;
+  livePage.follow();
+}
+
+/** Where the site's own pages are served, or "" if they are not. */
+let liveUrl = "";
+// Beside the editor there has to be room for it; else it is a click away.
+let liveOn = matchMedia("(min-width: 1180px)").matches;
+const livePage = new LivePage(els.livePane, liveEntry);
+
+function liveEntry(): LiveEntry | null {
+  const { collection, slug, activeLocale } = state;
+  if (liveUrl === "" || !liveOn || collection === null || !slug) return null;
+  const defaultLocale = state.schema?.i18n?.defaultLocale ?? state.locales[0];
+  const path = `/api/collections/${encodeURIComponent(collection.name)}/entries/${encodeURIComponent(slug)}/live`;
+  return {
+    page: buildEntryPublicUrl(liveUrl, collection, slug, activeLocale, defaultLocale) ?? "",
+    write: async () => {
+      await api.requestJSON<unknown>(path, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locales: activeLocalePayload() }),
+      });
+    },
+  };
+}
+
+function renderLive(): void {
+  const shown = liveUrl !== "" && liveOn && state.slug !== null;
+  els.liveToggleBtn.hidden = liveUrl === "";
+  els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
+  // The live page shows the same without a build.
+  if (shown) els.previewDraftBtn.hidden = true;
+  els.livePane.hidden = !shown;
+  els.livePane.parentElement?.classList.toggle("live", shown);
+  if (shown) livePage.follow();
 }
 
 /** Nothing of the entry is unsaved, as when another is opened. */
@@ -277,6 +315,7 @@ async function init(): Promise<void> {
     state.previewEnabled = health.preview;
     state.draftsEnabled = health.drafts;
     state.draftPreviewEnabled = health.draftPreview;
+    liveUrl = health.liveUrl ?? "";
     state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
     els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
@@ -574,6 +613,7 @@ async function selectCollection(name: string): Promise<void> {
     els.topbarSep.hidden = true;
     els.topbarTitle.textContent = col.label || col.name;
     els.form.replaceChildren();
+    renderLive();
   }
 }
 
@@ -836,6 +876,7 @@ function updateBadgesAndActions(): void {
   els.deleteEntryBtn.hidden = !state.collection?.delete || state.isNew || state.slug === null;
   els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
+  renderLive();
   els.discardDraftBtn.hidden = !activeIsDraft || state.isNew;
   els.moreMenu.hidden = els.discardDraftBtn.hidden && els.deleteEntryBtn.hidden;
   els.moreMenu.open = false;
@@ -2201,6 +2242,10 @@ els.deleteEntryBtn.addEventListener("click", () => {
 });
 els.saveDraftBtn.addEventListener("click", () => {
   void saveDraft();
+});
+els.liveToggleBtn.addEventListener("click", () => {
+  liveOn = !liveOn;
+  updateBadgesAndActions();
 });
 els.previewDraftBtn.addEventListener("click", () => {
   void previewDraft();

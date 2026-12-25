@@ -41,6 +41,11 @@ type contentStore interface {
 	PreviewDraft(ctx context.Context, collectionName, slug string, locales map[string]map[string]any) (store.BuildResult, error)
 }
 
+// liveCopy is the site's copy that is served at Config.LiveURL.
+type liveCopy interface {
+	Write(collection, slug string, locales map[string]map[string]any) error
+}
+
 type draftStore interface {
 	GetDraft(ctx context.Context, collection, slug string) (*store.Draft, error)
 	SaveDraft(ctx context.Context, collection, slug string, locales map[string]map[string]any, updatedBy string) (*store.Draft, error)
@@ -67,6 +72,7 @@ var (
 	_ contentStore = (*store.LocalGitStore)(nil)
 	_ draftStore   = (*store.DraftStore)(nil)
 	_ authService  = (*auth.Service)(nil)
+	_ liveCopy     = (*store.LiveCopy)(nil)
 )
 
 // Config configures the HTTP server handler.
@@ -80,6 +86,8 @@ type Config struct {
 	DraftDistDir    string
 	PreviewURL      string
 	DraftPreviewURL string
+	Live            liveCopy // nil without a live page
+	LiveURL         string   // where it is served
 	AllowedOrigin   string
 	SecureCookie    bool
 	Logger          *slog.Logger
@@ -97,6 +105,8 @@ type handler struct {
 	draftPreview    bool
 	previewURL      string
 	draftPreviewURL string
+	liveURL         string
+	live            liveCopy
 	allowedOrigin   *originSpec
 	secureCookie    bool
 	logger          *slog.Logger
@@ -174,6 +184,8 @@ func New(cfg Config) (http.Handler, error) {
 		draftPreview:    draftPreviewURL != "",
 		previewURL:      previewURL,
 		draftPreviewURL: draftPreviewURL,
+		liveURL:         cfg.LiveURL,
+		live:            cfg.Live,
 		allowedOrigin:   allowedOrigin,
 		secureCookie:    cfg.SecureCookie,
 		logger:          logger,
@@ -204,6 +216,7 @@ func New(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleSaveDraft)))
 	mux.HandleFunc("DELETE /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleDeleteDraft)))
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/preview", h.requireCSRF(h.requireAuth(h.handlePreviewDraft)))
+	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}/live", h.requireCSRF(h.requireAuth(h.handleLive)))
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/publish", h.requireCSRF(h.requireAuth(h.handlePublishEntry)))
 	mux.HandleFunc("POST /api/media", h.requireCSRF(h.requireAuth(h.handleUploadMedia)))
 
@@ -415,6 +428,7 @@ func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"draftPreview":    h.draftPreview,
 		"previewUrl":      h.previewURL,
 		"draftPreviewUrl": h.draftPreviewURL,
+		"liveUrl":         h.liveURL,
 		"drafts":          h.drafts != nil,
 		"auth":            h.auth != nil,
 	})
@@ -780,6 +794,25 @@ func (h *handler) decodeLocalesOrDraft(w http.ResponseWriter, r *http.Request, c
 		locales = draft.Locales
 	}
 	return locales, true
+}
+
+// handleLive writes the entry as it is being written into the copy of the site
+// that is served at liveURL.
+func (h *handler) handleLive(w http.ResponseWriter, r *http.Request) {
+	if h.live == nil {
+		h.writeError(w, fmt.Errorf("%w: there is no live preview", store.ErrNotAllowed))
+		return
+	}
+	col, slug := r.PathValue("collection"), r.PathValue("slug")
+	locales, ok := h.decodeLocalesOrDraft(w, r, col, slug)
+	if !ok {
+		return
+	}
+	if err := h.live.Write(col, slug, locales); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/udone-dev/cms/internal/live"
 	"github.com/udone-dev/cms/internal/schema"
 )
 
@@ -76,6 +78,80 @@ func TestRun_NoAuthDisablesAuth(t *testing.T) {
 
 	cancel()
 	require.NoError(t, <-errCh)
+}
+
+// TestRun_WithoutLivePage serves sites whose live page cannot be had: the
+// editor works all the same.
+func TestRun_WithoutLivePage(t *testing.T) {
+	tests := map[string]struct {
+		manifest string
+		warning  string
+	}{
+		"the site cannot be copied":  {manifest: `{"udone":{}}`, warning: "the live page is off"},
+		"package.json has a comment": {manifest: "{\n// for another tool\n}", warning: "not taken as a site built with udone"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			root := testSite(t, tt.manifest)
+			// Nothing can be made below a file.
+			file := filepath.Join(root, "package.json")
+			for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(name, file)
+			}
+			addr := freeAddr(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			var stdout, stderr bytes.Buffer
+			done := make(chan error, 1)
+			go func() { done <- run(ctx, []string{"serve", "-root", root, "-db", "", "-addr", addr}, &stdout, &stderr) }()
+
+			require.Eventually(t, func() bool {
+				res, err := http.Get("http://" + addr + "/api/health")
+				return err == nil && res.Body.Close() == nil
+			}, 5*time.Second, 25*time.Millisecond)
+
+			cancel()
+			require.NoError(t, <-done)
+			assert.Contains(t, stderr.String(), tt.warning)
+		})
+	}
+}
+
+// TestRun_AddressTaken starts an editor where another one is, whose copy of the
+// site must stay.
+func TestRun_AddressTaken(t *testing.T) {
+	root := testSite(t, `{"udone":{}}`)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, ln.Close()) }()
+	addr := ln.Addr().String()
+	dir := live.Dir(root, addr)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	defer func() { assert.NoError(t, os.RemoveAll(dir)) }()
+
+	err = run(t.Context(), []string{"serve", "-root", root, "-db", "", "-addr", addr}, io.Discard, io.Discard)
+
+	require.Error(t, err)
+	assert.DirExists(t, dir)
+}
+
+// testSite is a site with the package.json manifest.
+func testSite(t *testing.T, manifest string) string {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "admin"), 0o755))
+	const config = "collections:\n  - name: news\n    folder: news\n    fields:\n      - { name: title, widget: string }\n"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "admin", "config.yml"), []byte(config), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "package.json"), []byte(manifest), 0o644))
+	return root
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, ln.Close())
+	return ln.Addr().String()
 }
 
 func TestRun_Types(t *testing.T) {

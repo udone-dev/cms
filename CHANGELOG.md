@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.3.0] - 2026-12-25
+
+- In a site built with udone, the page of the open entry shows beside the editor, in the site's own design, and follows what you type. It runs `udone dev` on a copy of the site, which needs nothing added to it. See [The live page](./README.md#the-live-page).
+- A site built with udone needs no `build` in `config.yml`: `udone build` and `dist` are the default. Until now such a site published without being built; `-build ""` still does.
+- **Fixed, security:** Preview took the locale of a request as it was, so someone who may edit could write a `.md` file outside the site with one like `../../x`. It is refused now, as Publish already did. This matters if others edit with sign-in; versions 0.1.0 to 0.2.0 have it.
+- `udonecms serve` says at once that its address is taken, before it does anything else.
+
 ## [v0.2.0] - 2026-12-25
 
 - **Breaking:** the command is `udonecms`, and the editor starts with `udonecms serve`. `udone-cms` is no longer released: delete it after installing this version. Drafts and accounts in `.udone-cms.db` are kept.
