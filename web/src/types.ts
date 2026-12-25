@@ -120,6 +120,8 @@ export interface HealthResponse {
   readonly draftPreview: boolean;
   readonly previewUrl?: string;
   readonly draftPreviewUrl?: string;
+  /** Where the site's own pages show the entry as it is written, or empty. */
+  readonly liveUrl?: string;
   readonly auth: boolean;
 }
 

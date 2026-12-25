@@ -5,6 +5,7 @@ A lightweight, standalone Go single-binary CMS designed for static sites and the
 - Reads a Sveltia / Decap `config.yml` compatibility subset into an internal normalized `Schema IR`.
 - Stores content as Markdown + YAML front matter files (`LocalGitStore`) with automatic local Git commits and optional remote `git push`.
 - Embeds pure-Go SQLite (`modernc.org/sqlite`, zero CGO) for **email magic-link + Passkey (WebAuthn) authentication** and **draft → preview → publish** workflows.
+- In a site built with [Udone](https://udone.dev), shows the entry **on the site's own page as you type**, beside the editor, with nothing to add to the site.
 - Runs any configured build command on publish/draft-preview (e.g. `udone build`).
 - Embeds an admin UI built with [Udone](https://udone.dev) (browser-native CommonMark/GFM preview via `marked` + `DOMPurify`) directly in the Go binary — no Deno, Node.js, external database, or Docker required.
 
@@ -51,6 +52,16 @@ udonecms serve -admin-email you@example.com
 
 Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated draft builds, and `/preview/` for the live built site.
 
+## The live page
+
+In a site built with Udone, one whose `package.json` has `"udone"`, the page of the open entry is beside the editor, in the site's own design, and follows what you type. `udonecms serve` makes a copy of the site in the system's temporary directory and runs `udone dev` on it, so your files and Git stay as they are until you publish. It needs `udone` on the `PATH` or in `~/.udone/bin`.
+
+- The page is at `/<collection>/<slug>/`, below `/<locale>/` for other than the default locale. If yours is elsewhere, set the collection's `preview_path`, as `/{{locale}}/blog/{{slug}}/`.
+- An entry that lacks a required field is not shown yet; the bar above the page says which.
+- There is none with sign-in on, or when the editor is opened at another address than this computer's own: `udone dev` asks nobody who they are.
+
+Such a site needs no `build` either: without it, `udone build` and `dist` are used.
+
 ## Authors
 
 List the people who write, and give a collection an `authors` field:
@@ -93,6 +104,7 @@ Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides 
 - `internal/db` — Pure-Go SQLite connection and idempotent migrations.
 - `internal/auth` — Magic-link tokens, sessions, rate limiting, SMTP/Log mailers, and WebAuthn Passkeys.
 - `internal/store` — Front matter codec, `DraftStore`, and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
+- `internal/live` — Runs `udone dev` on the copy of the site behind the live page.
 - `internal/server` — JSON API, CSRF guard, session middleware, embedded admin UI, `/preview/`, and `/draft-preview/`.
 - `web/` — Strict TypeScript + semantic CSS admin UI (`marked` + `DOMPurify` in-browser preview), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
 - `internal/ui` — Built admin UI assets embedded into the binary via `go:embed`.

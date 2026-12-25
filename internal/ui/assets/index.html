@@ -6,7 +6,7 @@
     <meta name="robots" content="noindex" />
     <title>Udone CMS</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="stylesheet" href="/src/app.6c42b60d.css" />
+    <link rel="stylesheet" href="/src/app.39cad60f.css" />
     <script type="importmap">{"imports":{"dompurify":"/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs","marked":"/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js"}}</script><link rel="modulepreload" href="/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs" integrity="sha256-ceovq7Et1hQisyyWFW4nfgtmwbs4XLAqpMdXzXv0I6g="><link rel="modulepreload" href="/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js" integrity="sha256-+BPfwbThDgYzYO17+n3NYtx79m+eNeyQZbt3YBZ/dvM=">
   </head>
   <body>
@@ -101,6 +101,7 @@
             </div>
             <span id="topbar-sep" class="topbar-sep" aria-hidden="true" hidden></span>
             <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
+            <button id="live-toggle-btn" class="btn-ghost" type="button" aria-pressed="true" hidden>Live page</button>
             <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview</button>
             <button id="save-btn" class="btn-primary" type="button" disabled>Publish</button>
             <details id="more-menu" class="more-menu" hidden>
@@ -122,7 +123,15 @@
         </section>
         <form id="editor-form" class="editor-form" novalidate></form>
       </main>
+      <aside id="live-pane" class="live-pane" aria-label="Live page" hidden>
+        <header class="live-bar">
+          <span class="live-dot" aria-hidden="true"></span>
+          <code id="live-path" class="live-path"></code>
+          <span id="live-note" class="live-note"></span>
+        </header>
+        <iframe id="live-frame" class="live-frame" title="The page as it will be"></iframe>
+      </aside>
     </div>
-    <script type="module" src="/src/main.a74bedd3.js"></script>
+    <script type="module" src="/src/main.261eec88.js"></script>
   </body>
 </html>

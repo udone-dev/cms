@@ -146,6 +146,10 @@ const els = {
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
   saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
+  livePane: requireElement<HTMLElement>("live-pane"),
+  livePath: requireElement<HTMLElement>("live-path"),
+  liveNote: requireElement<HTMLElement>("live-note"),
+  liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
   saveBtn: requireElement<HTMLButtonElement>("save-btn"),
   statusBanner: requireElement<HTMLElement>("status-banner"),
@@ -225,6 +229,75 @@ function markDirty(): void {
     shareDuplicateFields(state.collection.fields, state.data, state.activeLocale);
   }
   els.dirtyIndicator.hidden = false;
+  scheduleLive();
+}
+
+/** How long typing pauses before the live page follows. */
+const liveDelayMs = 120;
+let liveUrl = "";
+// Beside the editor there has to be room for it; else it is a click away.
+let liveOn = matchMedia("(min-width: 1180px)").matches;
+let liveTimer: ReturnType<typeof setTimeout> | undefined;
+let liveWriting = false;
+
+function scheduleLive(): void {
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => void writeLive(), liveDelayMs);
+}
+
+/** Writes the entry into the served copy of the site, whose page reloads. */
+async function writeLive(): Promise<void> {
+  if (liveUrl === "" || !liveOn || state.collection === null || !state.slug) return;
+  // One at a time, so that an older one never comes last.
+  if (liveWriting) return scheduleLive();
+  liveWriting = true;
+  const { collection, slug, activeLocale } = state;
+  try {
+    await api.requestJSON<unknown>(
+      `/api/collections/${encodeURIComponent(collection.name)}/entries/${encodeURIComponent(slug)}/live`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locales: activeLocalePayload() }),
+      },
+    );
+    els.liveNote.textContent = "";
+  } catch (err) {
+    // An entry half written, as with no title yet: the page stays as it was.
+    els.liveNote.textContent = `Not up to date: ${errorMessage(err)}`;
+    return;
+  } finally {
+    liveWriting = false;
+  }
+  const page = buildEntryPublicUrl(liveUrl, collection, slug, activeLocale, state.schema?.i18n?.defaultLocale ?? state.locales[0]);
+  if (page !== null) openLive(page);
+}
+
+/**
+ * Shows the page, in a frame of its own: the page before may be about to reload
+ * for the same change, which would undo a new address in its frame.
+ */
+function openLive(page: string): void {
+  const frame = requireElement<HTMLIFrameElement>("live-frame");
+  if (frame.src === page) return;
+  const next = document.createElement("iframe");
+  next.id = frame.id;
+  next.className = frame.className;
+  next.title = frame.title;
+  next.src = page;
+  frame.replaceWith(next);
+  els.livePath.textContent = new URL(page).pathname;
+}
+
+function renderLive(): void {
+  const shown = liveUrl !== "" && liveOn && state.slug !== null;
+  els.liveToggleBtn.hidden = liveUrl === "";
+  els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
+  // The live page shows the same without a build.
+  if (shown) els.previewDraftBtn.hidden = true;
+  els.livePane.hidden = !shown;
+  els.livePane.parentElement?.classList.toggle("live", shown);
+  if (shown) scheduleLive();
 }
 
 /** Nothing of the entry is unsaved, as when another is opened. */
@@ -277,6 +350,7 @@ async function init(): Promise<void> {
     state.previewEnabled = health.preview;
     state.draftsEnabled = health.drafts;
     state.draftPreviewEnabled = health.draftPreview;
+    liveUrl = health.liveUrl ?? "";
     state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
     els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
@@ -836,6 +910,7 @@ function updateBadgesAndActions(): void {
   els.deleteEntryBtn.hidden = !state.collection?.delete || state.isNew || state.slug === null;
   els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
+  renderLive();
   els.discardDraftBtn.hidden = !activeIsDraft || state.isNew;
   els.moreMenu.hidden = els.discardDraftBtn.hidden && els.deleteEntryBtn.hidden;
   els.moreMenu.open = false;
@@ -2201,6 +2276,10 @@ els.deleteEntryBtn.addEventListener("click", () => {
 });
 els.saveDraftBtn.addEventListener("click", () => {
   void saveDraft();
+});
+els.liveToggleBtn.addEventListener("click", () => {
+  liveOn = !liveOn;
+  updateBadgesAndActions();
 });
 els.previewDraftBtn.addEventListener("click", () => {
   void previewDraft();

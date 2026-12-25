@@ -682,7 +682,7 @@ func (s *LocalGitStore) PreviewDraft(
 	if !slugPattern.MatchString(slug) {
 		return BuildResult{}, fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
 	}
-	col, ok := s.schema.Collection(collectionName)
+	_, ok := s.schema.Collection(collectionName)
 	if !ok {
 		return BuildResult{}, fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
 	}
@@ -706,30 +706,11 @@ func (s *LocalGitStore) PreviewDraft(
 		}
 	}()
 
-	if err := copyDirFiltered(s.rootDir, tmpDir, map[string]bool{
-		".git":         true,
-		"node_modules": true,
-		s.distRelDir:   true,
-	}); err != nil {
+	if err := s.copySite(tmpDir); err != nil {
 		return BuildResult{}, fmt.Errorf("store: copy site to temp dir: %w", err)
 	}
-
-	for loc, data := range locales {
-		if err := schema.ValidateEntry(col, data); err != nil {
-			return BuildResult{}, err
-		}
-		body, _ := data["body"].(string)
-		formatted, err := FormatDocument(data, col.Fields, body)
-		if err != nil {
-			return BuildResult{}, fmt.Errorf("format draft %s/%s (%s): %w", collectionName, slug, loc, err)
-		}
-		dest := filepath.Join(tmpDir, filepath.FromSlash(s.entryRelPath(col, loc, slug)))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return BuildResult{}, fmt.Errorf("create draft dir: %w", err)
-		}
-		if err := os.WriteFile(dest, formatted, 0o644); err != nil {
-			return BuildResult{}, fmt.Errorf("write draft file: %w", err)
-		}
+	if err := s.writeDraft(tmpDir, collectionName, slug, locales); err != nil {
+		return BuildResult{}, err
 	}
 
 	build := s.runBuildIn(ctx, tmpDir)
@@ -745,6 +726,40 @@ func (s *LocalGitStore) PreviewDraft(
 		return build, fmt.Errorf("store: copy built draft preview: %w", err)
 	}
 	return build, nil
+}
+
+// copySite copies the site to dir, without what is made from it or is Git's.
+func (s *LocalGitStore) copySite(dir string) error {
+	return copyDirFiltered(s.rootDir, dir, map[string]bool{".git": true, "node_modules": true, s.distRelDir: true})
+}
+
+// writeDraft writes the locales of an entry into dir, a copy of the site.
+func (s *LocalGitStore) writeDraft(dir, collectionName, slug string, locales map[string]map[string]any) error {
+	if !slugPattern.MatchString(slug) {
+		return fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
+	}
+	col, ok := s.schema.Collection(collectionName)
+	if !ok {
+		return fmt.Errorf("%w: collection %q", ErrNotFound, collectionName)
+	}
+	for loc, data := range locales {
+		if err := schema.ValidateEntry(col, data); err != nil {
+			return err
+		}
+		body, _ := data["body"].(string)
+		formatted, err := FormatDocument(data, col.Fields, body)
+		if err != nil {
+			return fmt.Errorf("store: format %s/%s (%s): %w", collectionName, slug, loc, err)
+		}
+		dest := filepath.Join(dir, filepath.FromSlash(s.entryRelPath(col, loc, slug)))
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return fmt.Errorf("store: write draft: %w", err)
+		}
+		if err := os.WriteFile(dest, formatted, 0o644); err != nil {
+			return fmt.Errorf("store: write draft: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *LocalGitStore) runBuildIn(ctx context.Context, dir string) BuildResult {

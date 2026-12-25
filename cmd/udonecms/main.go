@@ -22,6 +22,7 @@ import (
 
 	"github.com/udone-dev/cms/internal/auth"
 	"github.com/udone-dev/cms/internal/db"
+	"github.com/udone-dev/cms/internal/live"
 	"github.com/udone-dev/cms/internal/schema"
 	"github.com/udone-dev/cms/internal/server"
 	"github.com/udone-dev/cms/internal/store"
@@ -207,6 +208,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		return fmt.Errorf("parse config %q: %w", cfgPath, err)
 	}
 
+	isUdone, err := live.IsUdone(absRoot)
+	if err != nil {
+		return err
+	}
+	if isUdone && sch.Build == (schema.Build{}) {
+		sch.Build = schema.Build{Command: "udone build", Output: "dist"}
+	}
 	build := buildSettings(fs, schema.Build{Command: *buildCmd, Output: *distRel}, sch.Build)
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -397,6 +405,22 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	if draftStore != nil {
 		serverCfg.Drafts = draftStore
 	}
+	// udone dev asks for no sign-in, so not with -auth.
+	if isUdone && useLoopbackPreviews && !authOn {
+		dir := live.Dir(absRoot, *addr)
+		copied, err := gitStore.NewLiveCopy(dir)
+		if err != nil {
+			return errors.Join(err, shutdownAll())
+		}
+		defer func() { retErr = errors.Join(retErr, os.RemoveAll(dir)) }()
+		site, err := live.Start(ctx, dir)
+		if err != nil {
+			logger.Warn("the live page is off", "err", err)
+		} else {
+			defer func() { retErr = errors.Join(retErr, site.Close()) }()
+			serverCfg.Live, serverCfg.LiveURL = copied, site.URL
+		}
+	}
 	if authSvc != nil {
 		serverCfg.Auth = authSvc
 	}
@@ -429,6 +453,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	}
 	if previewURL != "" {
 		ew.printf("  preview: %s\n", previewURL)
+	}
+	if serverCfg.LiveURL != "" {
+		ew.printf("  live:    %s\n", serverCfg.LiveURL)
 	}
 	if draftPreviewURL != "" {
 		ew.printf("  draft:   %s\n", draftPreviewURL)

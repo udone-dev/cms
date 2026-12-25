@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- In a site built with udone, the page of the open entry shows beside the editor, in the site's own design, and follows what you type. It runs `udone dev` on a copy of the site, which needs nothing added to it. See [The live page](./README.md#the-live-page).
+- A site built with udone needs no `build` in `config.yml`: `udone build` and `dist` are the default. Until now such a site published without being built; `-build ""` still does.
+
 ## [v0.2.0] - 2026-12-25
 
 - **Breaking:** the command is `udonecms`, and the editor starts with `udonecms serve`. `udone-cms` is no longer released: delete it after installing this version. Drafts and accounts in `.udone-cms.db` are kept.
