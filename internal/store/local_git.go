@@ -97,7 +97,6 @@ type LocalGitStore struct {
 	distRelDir      string
 	logger          *slog.Logger
 	mu              sync.Mutex
-	live            *LiveCopy // guarded by mu; nil if there is none
 }
 
 // NewLocalGitStore opens rootDir via os.Root and returns a configured store.
@@ -506,12 +505,6 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 	}
 	if err := s.root.WriteFile(relPath, data, 0o644); err != nil {
 		return "", fmt.Errorf("write media %q: %w", relPath, err)
-	}
-	if s.live != nil {
-		// The upload is done: that the live page lacks it does not undo it.
-		if err := s.live.addMedia(relPath, data); err != nil {
-			s.logger.Warn("the live page lacks an upload", "file", relPath, "err", err)
-		}
 	}
 
 	if s.autoCommit && s.hasGitDir() {

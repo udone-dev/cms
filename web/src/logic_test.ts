@@ -8,6 +8,7 @@ import {
   base64urlToBytes,
   buildEntryFilePath,
   buildEntryPublicUrl,
+  entryFile,
   bytesToBase64url,
   chooseDefaultCompareLocale,
   computeSyncedScrollTop,
@@ -644,4 +645,13 @@ test("wrapSelection wraps selection or inserts placeholder", () => {
 
 test("countChars counts Unicode code points accurately", () => {
   assertEquals(countChars("FOALK 日本語🚀"), 10);
+});
+
+test("entryFile writes an entry as a Markdown file", () => {
+  const doc = { title: 'A "quoted": title', date: "2026-12-26", authors: ["ann"], left: undefined, body: "Text\n\n" };
+
+  assertEquals(
+    entryFile(doc),
+    '---\ntitle: "A \\"quoted\\": title"\ndate: "2026-12-26"\nauthors: ["ann"]\n---\n\nText\n',
+  );
 });

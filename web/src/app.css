@@ -266,12 +266,6 @@
     background: var(--warn-fg);
   }
 
-  .live-path {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .live-note {
     margin-left: auto;
     color: var(--muted);

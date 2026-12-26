@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Udone CMS</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="stylesheet" href="/src/app.27cdea32.css" />
+    <script type="importmap">{"imports":{"dompurify":"/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs","marked":"/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js"}}</script><link rel="modulepreload" href="/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs" integrity="sha256-ceovq7Et1hQisyyWFW4nfgtmwbs4XLAqpMdXzXv0I6g="><link rel="modulepreload" href="/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js" integrity="sha256-+BPfwbThDgYzYO17+n3NYtx79m+eNeyQZbt3YBZ/dvM=">
+  </head>
+  <body>
+    <div id="login-view" class="login-view" hidden>
+      <div class="login-card">
+        <div class="brand">
+          <img class="brand-logo" src="/src/logo.svg" alt="udone" width="1196" height="484" />
+          <div>
+            <strong>cms</strong>
+            <small>Sign in to edit content</small>
+          </div>
+        </div>
+        <div id="login-status" class="status-banner" hidden></div>
+        <form id="magic-form" class="login-form">
+          <label class="field-label" for="login-email">Email</label>
+          <input id="login-email" type="email" placeholder="you@example.com" required autocomplete="email" />
+          <button id="magic-btn" class="btn-primary" type="submit">Send magic link</button>
+        </form>
+        <div class="login-divider"><span>or</span></div>
+        <button id="passkey-login-btn" class="btn-ghost btn-block" type="button">Sign in with Passkey</button>
+      </div>
+    </div>
+
+    <div id="app-shell" class="shell" hidden>
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <div class="brand">
+            <img class="brand-logo" src="/src/logo.svg" alt="udone" width="1196" height="484" />
+            <div>
+              <strong>cms</strong>
+              <small id="site-id">local</small>
+            </div>
+          </div>
+          <button id="sidebar-collapse-btn" class="btn-icon" type="button" title="Collapse sidebar (Ctrl+\)" aria-label="Collapse sidebar" aria-expanded="true">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+              <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
+              <path d="M10.5 6l-2 2 2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+        <div class="sidebar-section">
+          <div class="sidebar-label">Collections</div>
+          <nav id="collections"></nav>
+        </div>
+        <div class="sidebar-section">
+          <div class="sidebar-row">
+            <div class="sidebar-label">Entries</div>
+            <button id="new-entry-btn" class="btn-ghost" type="button" hidden>+ New</button>
+          </div>
+          <div class="entry-filters">
+            <input id="entry-search" type="text" placeholder="Search entries…" />
+            <label class="filter-check">
+              <input id="drafts-only" type="checkbox" />
+              Drafts only
+            </label>
+          </div>
+          <nav id="entries"></nav>
+        </div>
+        <div class="sidebar-footer">
+          <a id="preview-link" class="preview-link" href="/preview/" target="_blank" rel="noopener" hidden>Live site ↗</a>
+          <div id="author-panel" class="user-panel" hidden>
+            <label class="field-label" for="author-select">You write as</label>
+            <select id="author-select"></select>
+          </div>
+          <div id="user-panel" class="user-panel" hidden>
+            <small id="user-email" class="muted"></small>
+            <div class="user-actions">
+              <button id="add-passkey-btn" class="btn-ghost" type="button">Add Passkey</button>
+              <button id="logout-btn" class="btn-ghost" type="button">Sign out</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <main id="workspace" class="workspace">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button id="sidebar-expand-btn" class="btn-icon" type="button" title="Expand sidebar (Ctrl+\)" aria-label="Expand sidebar" hidden>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+                <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.4" />
+                <path d="M8.5 6l2 2-2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <span id="topbar-title" class="topbar-title">Udone CMS</span>
+            <span id="dirty-indicator" class="dirty-dot" hidden>Unsaved</span>
+          </div>
+          <div class="topbar-actions">
+            <div id="i18n-controls" class="i18n-controls" hidden>
+              <select id="locale-select" class="topbar-select" aria-label="Editing locale"></select>
+              <button id="compare-toggle-btn" class="btn-ghost topbar-icon-btn" type="button" aria-pressed="false">Compare</button>
+            </div>
+            <span id="topbar-sep" class="topbar-sep" aria-hidden="true" hidden></span>
+            <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
+            <button id="live-toggle-btn" class="btn-ghost" type="button" aria-pressed="true" hidden>Live page</button>
+            <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview</button>
+            <button id="save-btn" class="btn-primary" type="button" disabled>Publish</button>
+            <details id="more-menu" class="more-menu" hidden>
+              <summary class="btn-icon more-menu-trigger" aria-label="More actions" title="More actions">···</summary>
+              <div class="more-menu-popover" role="menu">
+                <button id="discard-draft-btn" class="menu-item menu-danger" type="button" role="menuitem" hidden>Discard draft</button>
+                <button id="delete-entry-btn" class="menu-item menu-danger" type="button" role="menuitem" hidden>Delete entry</button>
+              </div>
+            </details>
+          </div>
+        </header>
+        <div id="status-banner" class="status-banner" hidden></div>
+        <section class="entry-card">
+          <div class="title-row">
+            <h1 id="entry-title">Loading…</h1>
+            <span id="entry-badge" class="badge" hidden></span>
+          </div>
+          <div id="entry-meta" class="entry-meta-bar"></div>
+        </section>
+        <form id="editor-form" class="editor-form" novalidate></form>
+      </main>
+      <aside id="live-pane" class="live-pane" aria-label="Live page" hidden>
+        <header class="live-bar">
+          <span class="live-dot" aria-hidden="true"></span>
+          <strong>As on the site</strong>
+          <span class="live-note"></span>
+        </header>
+        <iframe class="live-frame" title="The page as it will be"></iframe>
+      </aside>
+    </div>
+    <script type="module" src="/src/main.0ec0e656.js"></script>
+  </body>
+</html>

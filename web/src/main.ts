@@ -1,4 +1,4 @@
-import { type LiveEntry, LivePage } from "./live.ts";
+import { type Draft, LivePage } from "./live.ts";
 import {
   ApiClient,
   authorIds,
@@ -6,6 +6,7 @@ import {
   base64urlToBytes,
   buildEntryFilePath,
   buildEntryPublicUrl,
+  entryFile,
   bytesToBase64url,
   chooseDefaultCompareLocale,
   computeSyncedScrollTop,
@@ -231,32 +232,31 @@ function markDirty(): void {
   livePage.follow();
 }
 
-/** Where the site's own pages are served, or "" if they are not. */
-let liveUrl = "";
+/** What was uploaded since the editor was opened, by URL. */
+const uploads = new Map<string, Blob>();
+
 // Beside the editor there has to be room for it; else it is a click away.
 let liveOn = matchMedia("(min-width: 1180px)").matches;
-const livePage = new LivePage(els.livePane, liveEntry);
+const livePage = new LivePage(els.livePane, currentDraft);
 
-function liveEntry(): LiveEntry | null {
-  const { collection, slug, activeLocale } = state;
-  if (liveUrl === "" || !liveOn || collection === null || !slug) return null;
-  const defaultLocale = state.schema?.i18n?.defaultLocale ?? state.locales[0];
-  const path = `/api/collections/${encodeURIComponent(collection.name)}/entries/${encodeURIComponent(slug)}/live`;
-  return {
-    page: buildEntryPublicUrl(liveUrl, collection, slug, activeLocale, defaultLocale) ?? "",
-    write: async () => {
-      await api.requestJSON<unknown>(path, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ locales: activeLocalePayload() }),
-      });
-    },
-  };
+/** The URL of the site's page that shows drafts of the collection, or null. */
+function draftPage(): string | null {
+  const path = state.collection?.draftPath;
+  const site = state.schema?.siteUrl;
+  return path && site ? new URL(path, site).href : null;
+}
+
+function currentDraft(): Draft | null {
+  const page = draftPage();
+  if (page === null || !liveOn || state.slug === null) return null;
+  const { slug, activeLocale: locale } = state;
+  return { page, locale, slug, content: entryFile(ensureLocaleDoc(locale)), uploads };
 }
 
 function renderLive(): void {
-  const shown = liveUrl !== "" && liveOn && state.slug !== null;
-  els.liveToggleBtn.hidden = liveUrl === "";
+  const page = draftPage();
+  const shown = page !== null && liveOn && state.slug !== null;
+  els.liveToggleBtn.hidden = page === null;
   els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
   // The live page shows the same without a build.
   if (shown) els.previewDraftBtn.hidden = true;
@@ -315,7 +315,6 @@ async function init(): Promise<void> {
     state.previewEnabled = health.preview;
     state.draftsEnabled = health.drafts;
     state.draftPreviewEnabled = health.draftPreview;
-    liveUrl = health.liveUrl ?? "";
     state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
     els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
@@ -1351,6 +1350,7 @@ function renderField(
             method: "POST",
             body: form,
           });
+          uploads.set(res.url, file);
           const snippet = `![${file.name}](${res.url})`;
           const next = insertAtCursor(
             textarea.value,
@@ -1689,6 +1689,7 @@ function renderField(
                 method: "POST",
                 body: form,
               });
+              uploads.set(res.url, file);
               container[field.name] = res.url;
               textInput.value = res.url;
               showStatus(`Uploaded ${res.url}`, "ok");

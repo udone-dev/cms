@@ -356,6 +356,18 @@ export function buildEntryPublicUrl(
   return `${base}${localePrefix}/${col.name}/${cleanSlug}/`;
 }
 
+/**
+ * An entry as a Markdown file, for the site's page that shows drafts. The server
+ * writes the file that is published; YAML reads JSON, so this says the same.
+ */
+export function entryFile(doc: Readonly<Record<string, unknown>>): string {
+  const { body, ...fields } = doc;
+  const lines = Object.entries(fields)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([name, value]) => `${name}: ${JSON.stringify(value)}\n`);
+  return `---\n${lines.join("")}---\n\n${typeof body === "string" ? body.trim() : ""}\n`;
+}
+
 export function sanitizeSlugInput(raw: string): string {
   return raw
     .toLowerCase()

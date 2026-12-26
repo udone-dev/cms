@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- **Breaking:** the live page is a page of the site that shows drafts, named by a collection's `draft_path`, which the editor posts the entry to. The site needs no `udone`, nothing is copied or run for it, and it works with sign-in on. A site without such a page has no live page. See the README.
+- The live page shows pictures that are not published yet.
+
 ## [v0.3.0] - 2026-12-25
 
 - In a site built with udone, the page of the open entry shows beside the editor, in the site's own design, and follows what you type. It runs `udone dev` on a copy of the site, which needs nothing added to it. See [The live page](./README.md#the-live-page).
