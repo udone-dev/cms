@@ -173,9 +173,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	distRel := fs.String("dist", "", "built output directory relative to -root, in place of the config's build.output")
 	autoCommit := fs.Bool("commit", true, "automatically commit published changes to local Git")
 	autoPush := fs.Bool("push", false, "automatically git push after committing published changes")
-	siteID := fs.String("site-id", "default", "site identifier")
+	siteID := fs.String("site-id", "", "name of the site in the editor (defaults to its directory's)")
 
-	dbPath := fs.String("db", ".udone-cms.db", "SQLite database path (relative to -root, or empty to disable drafts/auth)")
+	dbPath := fs.String("db", ".udone-cms.db", "SQLite database of the accounts with -auth, relative to -root")
 	enableAuth := fs.Bool("auth", false, "enable email magic-link + passkey authentication")
 	adminEmail := fs.String("admin-email", "", "seed an initial admin user (implies -auth)")
 	origin := fs.String("origin", "", "public origin URL for auth cookies and WebAuthn (defaults to http://<addr>)")
@@ -194,6 +194,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	absRoot, err := filepath.Abs(*rootDir)
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
+	}
+	if *siteID == "" {
+		*siteID = filepath.Base(absRoot)
 	}
 	cfgPath := *configRel
 	if !filepath.IsAbs(cfgPath) {
@@ -221,11 +224,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	build := buildSettings(fs, schema.Build{Command: *buildCmd, Output: *distRel}, sch.Build)
 
 	var conn *sql.DB
-	var draftStore *store.DraftStore
 	var authSvc *auth.Service
 
 	authOn := *enableAuth || strings.TrimSpace(*adminEmail) != ""
-	if *dbPath != "" {
+	if authOn {
 		resolvedDB := *dbPath
 		if !filepath.IsAbs(resolvedDB) {
 			resolvedDB = filepath.Join(absRoot, resolvedDB)
@@ -237,9 +239,6 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		defer func() {
 			retErr = errors.Join(retErr, conn.Close())
 		}()
-		draftStore = store.NewDraftStore(conn, *siteID)
-	} else if authOn {
-		return fmt.Errorf("-auth requires -db to be set")
 	}
 
 	originURL := strings.TrimSpace(*origin)
@@ -284,7 +283,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	}
 
 	draftPreviewDir := ""
-	if build.Command != "" && draftStore != nil {
+	if build.Command != "" {
 		draftPreviewDir = filepath.Join(os.TempDir(), "udonecms-draft-"+*siteID)
 		if err := os.MkdirAll(draftPreviewDir, 0o755); err != nil {
 			return fmt.Errorf("create draft preview dir: %w", err)
@@ -402,9 +401,6 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		DraftPreviewURL: draftPreviewURL,
 		SecureCookie:    secureCookie,
 		Logger:          logger,
-	}
-	if draftStore != nil {
-		serverCfg.Drafts = draftStore
 	}
 	var listen net.ListenConfig
 	ln, err := listen.Listen(ctx, "tcp", *addr)

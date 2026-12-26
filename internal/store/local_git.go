@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -43,7 +44,6 @@ type EntrySummary struct {
 	Summary  string   `json:"summary"`
 	Date     string   `json:"date,omitempty"`
 	Locales  []string `json:"locales"`
-	HasDraft bool     `json:"hasDraft,omitempty"`
 }
 
 // Entry holds all locale documents for a single collection entry.
@@ -495,6 +495,11 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 		return "", fmt.Errorf("store: invalid media filename %q", filename)
 	}
 
+	// Of a name for its content: screenshots are all image.png, and the second
+	// would take the place of the first.
+	ext := path.Ext(safe)
+	safe = fmt.Sprintf("%s-%.4x%s", strings.TrimSuffix(safe, ext), sha256.Sum256(data), ext)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -518,6 +523,23 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 		return "/" + safe, nil
 	}
 	return "/" + strings.TrimLeft(path.Join(publicFolder, safe), "/"), nil
+}
+
+// GetMedia reads an uploaded file by its name.
+func (s *LocalGitStore) GetMedia(ctx context.Context, name string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.schema.MediaFolder == "" || path.Base(name) != name {
+		return nil, fmt.Errorf("%w: media %q", ErrNotFound, name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := s.root.ReadFile(path.Join(cleanSlash(s.schema.MediaFolder), name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: media %q", ErrNotFound, name)
+	}
+	return data, err
 }
 
 func (s *LocalGitStore) collectionLocales(col *schema.Collection) []string {

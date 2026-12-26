@@ -74,25 +74,14 @@ export interface EntrySummary {
   readonly summary: string;
   readonly date?: string;
   readonly locales?: readonly string[];
+  /** Whether this browser has a draft of it. */
   readonly hasDraft?: boolean;
-}
-
-export interface Draft {
-  readonly collection: string;
-  readonly slug: string;
-  readonly locales: Record<string, Record<string, unknown>>;
-  readonly updatedBy: string;
-  readonly updatedAt: number;
 }
 
 export interface EntryResponse {
   readonly collection: string;
   readonly slug: string;
   readonly locales: Record<string, Record<string, unknown>>;
-  readonly publishedLocales?: readonly string[];
-  readonly draftLocales?: readonly string[];
-  readonly hasDraft: boolean;
-  readonly draft?: Draft;
 }
 
 export interface BuildResult {
@@ -118,7 +107,6 @@ export interface HealthResponse {
   readonly ok: boolean;
   readonly siteId: string;
   readonly preview: boolean;
-  readonly drafts: boolean;
   readonly draftPreview: boolean;
   readonly previewUrl?: string;
   readonly draftPreviewUrl?: string;

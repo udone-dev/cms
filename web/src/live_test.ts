@@ -40,3 +40,23 @@ test("the site's page follows the entry, and says when it cannot show it", async
 
   pane.remove();
 });
+
+test("says when the site's page does not answer, and loads it again", async () => {
+  const pane = document.createElement("aside");
+  pane.innerHTML = `<span class="live-note"></span><iframe title="Page"></iframe>`;
+  document.body.append(pane);
+  const mute = URL.createObjectURL(new Blob(["<p>No such page</p>"], { type: "text/html" }));
+  const live = new LivePage(pane, () => ({ page: mute, locale: "ja", slug: "a", content: "x", uploads: new Map() }), 300);
+  let loads = 0;
+  pane.querySelector("iframe")?.addEventListener("load", () => loads++);
+
+  live.follow();
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assertEquals(pane.querySelector(".live-note")?.textContent, `Not up to date: ${mute} does not answer`);
+  const before = loads;
+  live.follow();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assertEquals(loads, before + 1);
+
+  pane.remove();
+});

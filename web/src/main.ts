@@ -1,3 +1,4 @@
+import { Drafts, type Locales, without } from "./drafts.ts";
 import { type Draft, LivePage } from "./live.ts";
 import {
   ApiClient,
@@ -27,6 +28,7 @@ import {
   shareDuplicateFields,
   swapCompareLocales,
   switchActiveLocale,
+  withDrafts,
   switchCompareLocale,
   wrapSelection,
 } from "./logic.ts";
@@ -51,8 +53,6 @@ interface AppState {
   collection: Collection | null;
   slug: string | null;
   isNew: boolean;
-  hasDraft: boolean;
-  draftsEnabled: boolean;
   draftPreviewEnabled: boolean;
   previewEnabled: boolean;
   previewUrl: string;
@@ -62,9 +62,10 @@ interface AppState {
   me: string;
   locales: readonly string[];
   activeLocale: string;
-  publishedLocales: readonly string[];
-  draftLocales: readonly string[];
+  /** The open entry as it is on the site. */
+  published: Locales;
   compareLocale: string | null;
+  /** Those on the site; the list has the new ones too. */
   entries: readonly EntrySummary[];
   searchQuery: string;
   draftsOnly: boolean;
@@ -78,8 +79,6 @@ const state: AppState = {
   collection: null,
   slug: null,
   isNew: false,
-  hasDraft: false,
-  draftsEnabled: false,
   draftPreviewEnabled: false,
   previewEnabled: false,
   previewUrl: "",
@@ -88,8 +87,7 @@ const state: AppState = {
   me: "",
   locales: [],
   activeLocale: "default",
-  publishedLocales: [],
-  draftLocales: [],
+  published: {},
   compareLocale: null,
   entries: [],
   searchQuery: "",
@@ -100,6 +98,9 @@ const state: AppState = {
 };
 
 const api = new ApiClient();
+
+/** Of this site, once it is known which it is. */
+let drafts = new Drafts(localStorage, "");
 
 const localAuthorKey = "udonecms:author";
 
@@ -139,7 +140,6 @@ const els = {
   sidebarCollapseBtn: requireElement<HTMLButtonElement>("sidebar-collapse-btn"),
   sidebarExpandBtn: requireElement<HTMLButtonElement>("sidebar-expand-btn"),
   topbarTitle: requireElement<HTMLElement>("topbar-title"),
-  dirtyIndicator: requireElement<HTMLElement>("dirty-indicator"),
   i18nControls: requireElement<HTMLElement>("i18n-controls"),
   localeSelect: requireElement<HTMLSelectElement>("locale-select"),
   compareToggleBtn: requireElement<HTMLButtonElement>("compare-toggle-btn"),
@@ -147,7 +147,6 @@ const els = {
   moreMenu: requireElement<HTMLDetailsElement>("more-menu"),
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
-  saveDraftBtn: requireElement<HTMLButtonElement>("save-draft-btn"),
   livePane: requireElement<HTMLElement>("live-pane"),
   liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
@@ -214,26 +213,62 @@ function clearStatus(): void {
   els.statusBanner.hidden = true;
 }
 
-/**
- * The number of the last edit in each locale that no save has: a save is of one
- * locale, and of what it had when it was sent.
- */
-const unsaved = new Map<string, number>();
-let edits = 0;
-
-function markDirty(): void {
-  unsaved.set(state.activeLocale, ++edits);
-  // As it is edited, not when it is saved: the other locales may be shown, or
-  // saved, before this one is.
-  if (state.collection !== null) {
-    shareDuplicateFields(state.collection.fields, state.data, state.activeLocale);
+/** Keeps what is written, at each edit. */
+function edited(): void {
+  const { collection, slug, activeLocale } = state;
+  if (collection === null || slug === null) return;
+  // As it is edited, not when it is published: the other locales may be shown,
+  // or published, before this one is.
+  shareDuplicateFields(collection.fields, state.data, activeLocale);
+  const before = draftOfEntry();
+  const doc = ensureLocaleDoc(activeLocale);
+  const same = JSON.stringify(doc) === JSON.stringify(state.published[activeLocale]);
+  keep(same ? without(before, activeLocale) : { ...before, [activeLocale]: doc });
+  if (same === activeLocale in before) {
+    updateBadgesAndActions();
+    renderLocaleTabs();
+    renderEntries();
+  } else if (state.isNew) {
+    renderEntries(); // its title is in the list
   }
-  els.dirtyIndicator.hidden = false;
   livePage.follow();
 }
 
-/** What was uploaded since the editor was opened, by URL. */
-const uploads = new Map<string, Blob>();
+/** Has the open entry's draft be these locales; none removes it. */
+function keep(locales: Locales): void {
+  if (state.collection === null || state.slug === null) return;
+  try {
+    drafts.set(state.collection.name, state.slug, locales);
+  } catch (err) {
+    showStatus(`This browser could not keep what you wrote: ${errorMessage(err)}`, "err");
+  }
+}
+
+function draftOfEntry(): Locales {
+  return state.collection === null || state.slug === null ? {} : drafts.get(state.collection.name, state.slug);
+}
+
+/** The uploads that the entries opened so far have, by URL; null while one is fetched, or if there is none. */
+const uploads = new Map<string, Blob | null>();
+
+/** Those that a file of the site has, as far as they are here; the page follows once the others are. */
+function uploadsIn(content: string): ReadonlyMap<string, Blob> {
+  const found = new Map<string, Blob>();
+  const folder = `/${(state.schema?.publicFolder ?? "").replace(/^\/|\/$/g, "")}/`;
+  if (folder === "//") return found; // the files are not told from other links
+  for (const [url] of content.matchAll(new RegExp(`${folder}[\\w.-]+`, "g"))) {
+    const upload = uploads.get(url);
+    if (upload) found.set(url, upload);
+    if (upload !== undefined) continue;
+    uploads.set(url, null);
+    void fetch(`/api/media/${url.slice(folder.length)}`).then(async (res) => {
+      if (!res.ok) return;
+      uploads.set(url, await res.blob());
+      livePage.follow();
+    });
+  }
+  return found;
+}
 
 // Beside the editor there has to be room for it; else it is a click away.
 let liveOn = matchMedia("(min-width: 1180px)").matches;
@@ -243,14 +278,15 @@ const livePage = new LivePage(els.livePane, currentDraft);
 function draftPage(): string | null {
   const path = state.collection?.draftPath;
   const site = state.schema?.siteUrl;
-  return path && site ? new URL(path, site).href : null;
+  return path && site ? `${site.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}` : null;
 }
 
 function currentDraft(): Draft | null {
   const page = draftPage();
   if (page === null || !liveOn || state.slug === null) return null;
   const { slug, activeLocale: locale } = state;
-  return { page, locale, slug, content: entryFile(ensureLocaleDoc(locale)), uploads };
+  const content = entryFile(ensureLocaleDoc(locale));
+  return { page, locale, slug, content, uploads: uploadsIn(content) };
 }
 
 function renderLive(): void {
@@ -263,23 +299,6 @@ function renderLive(): void {
   els.livePane.hidden = !shown;
   els.livePane.parentElement?.classList.toggle("live", shown);
   if (shown) livePage.follow();
-}
-
-/** Nothing of the entry is unsaved, as when another is opened. */
-function clearDirty(): void {
-  unsaved.clear();
-  els.dirtyIndicator.hidden = true;
-}
-
-/** The locale is saved as it was at that edit; what was typed since is not. */
-function markSaved(locale: string, edit: number | undefined): void {
-  if (unsaved.get(locale) === edit) unsaved.delete(locale);
-  els.dirtyIndicator.hidden = unsaved.size === 0;
-}
-
-function confirmDiscardUnsaved(): boolean {
-  if (unsaved.size === 0) return true;
-  return confirm("You have unsaved changes. Discard them and switch?");
 }
 
 function setSidebarCollapsed(collapsed: boolean): void {
@@ -313,7 +332,7 @@ async function init(): Promise<void> {
     const health = await api.requestJSON<HealthResponse>("/api/health");
     els.siteId.textContent = health.siteId || "local";
     state.previewEnabled = health.preview;
-    state.draftsEnabled = health.drafts;
+    drafts = new Drafts(localStorage, health.siteId);
     state.draftPreviewEnabled = health.draftPreview;
     state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
     els.previewLink.href = health.previewUrl || "/preview/";
@@ -567,7 +586,6 @@ function renderCollections(): void {
           class: `nav-item ${state.collection?.name === col.name ? "active" : ""}`,
           onClick: () => {
             if (state.collection?.name === col.name) return;
-            if (!confirmDiscardUnsaved()) return;
             void selectCollection(col.name);
           },
         },
@@ -589,22 +607,17 @@ async function selectCollection(name: string): Promise<void> {
   els.newEntryBtn.hidden = !col.create;
   renderCollections();
 
-  const entries = await api.requestJSON<readonly EntrySummary[]>(
-    `/api/collections/${encodeURIComponent(name)}/entries`,
-  );
-  renderEntries(entries);
-  const firstEntry = entries[0];
+  await loadEntries();
+  const firstEntry = listedEntries()[0];
   if (firstEntry !== undefined) {
     await selectEntry(firstEntry.slug);
   } else {
     state.slug = null;
     state.data = {};
-    clearDirty();
     els.entryTitle.textContent = col.label || col.name;
     els.entryBadge.hidden = true;
     els.entryMeta.textContent = "No entries yet";
     els.saveBtn.disabled = true;
-    els.saveDraftBtn.hidden = true;
     els.previewDraftBtn.hidden = true;
     els.discardDraftBtn.hidden = true;
     els.moreMenu.hidden = true;
@@ -616,9 +629,20 @@ async function selectCollection(name: string): Promise<void> {
   }
 }
 
-function renderEntries(entries: readonly EntrySummary[]): void {
-  state.entries = entries;
-  const visible = filterEntries(entries, state.searchQuery, state.draftsOnly);
+async function loadEntries(): Promise<void> {
+  if (state.collection === null) return;
+  state.entries = await api.requestJSON<readonly EntrySummary[]>(
+    `/api/collections/${encodeURIComponent(state.collection.name)}/entries`,
+  );
+  renderEntries();
+}
+
+function listedEntries(): readonly EntrySummary[] {
+  return withDrafts(state.entries, drafts.of(state.collection?.name ?? ""));
+}
+
+function renderEntries(): void {
+  const visible = filterEntries(listedEntries(), state.searchQuery, state.draftsOnly);
   els.entries.replaceChildren(
     ...visible.map((entry) =>
       el(
@@ -627,8 +651,7 @@ function renderEntries(entries: readonly EntrySummary[]): void {
           type: "button",
           class: `nav-item ${state.slug === entry.slug ? "active" : ""}`,
           onClick: () => {
-            if (state.slug === entry.slug && !state.isNew) return;
-            if (!confirmDiscardUnsaved()) return;
+            if (state.slug === entry.slug) return;
             void selectEntry(entry.slug);
           },
         },
@@ -649,21 +672,20 @@ async function selectEntry(slug: string): Promise<void> {
   if (col === null) return;
   clearStatus();
 
-  const entry = await api.requestJSON<EntryResponse>(
+  const isNew = !state.entries.some((entry) => entry.slug === slug);
+  const published = isNew ? {} : (await api.requestJSON<EntryResponse>(
     `/api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
-  );
-  state.slug = entry.slug;
-  state.isNew = false;
-  clearDirty();
-  state.hasDraft = entry.hasDraft;
-  state.publishedLocales = entry.publishedLocales ?? Object.keys(entry.locales);
-  state.draftLocales = entry.draftLocales ?? [];
-  state.data = structuredClone(entry.locales);
-  if (entry.draft !== undefined) {
-    for (const [loc, doc] of Object.entries(entry.draft.locales)) {
-      state.data[loc] = structuredClone(doc);
-    }
-  }
+  )).locales;
+  if (state.collection !== col) return; // another was chosen meanwhile
+  openEntry(slug, isNew, published);
+}
+
+/** Opens an entry as it is on the site, with what is written since. */
+function openEntry(slug: string, isNew: boolean, published: Locales): void {
+  state.slug = slug;
+  state.isNew = isNew;
+  state.published = isNew ? {} : structuredClone(published);
+  state.data = structuredClone({ ...published, ...draftOfEntry() });
   for (const loc of state.locales) {
     ensureLocaleDoc(loc);
   }
@@ -675,11 +697,7 @@ async function selectEntry(slug: string): Promise<void> {
   ) {
     state.compareLocale = null;
   }
-
-  const entries = await api.requestJSON<readonly EntrySummary[]>(
-    `/api/collections/${encodeURIComponent(col.name)}/entries`,
-  );
-  renderEntries(entries);
+  renderEntries();
   renderEditor();
 }
 
@@ -690,25 +708,14 @@ function randomSlugSuffix(): string {
 }
 
 function startNewEntry(): void {
-  if (!confirmDiscardUnsaved()) return;
   clearStatus();
-  state.slug = generateDefaultSlug(new Date(), randomSlugSuffix());
-  state.isNew = true;
-  state.hasDraft = false;
-  state.publishedLocales = [];
-  state.draftLocales = [];
-  state.compareLocale = null;
-  state.data = {};
-  for (const loc of state.locales) {
-    Object.assign(
-      ensureLocaleDoc(loc),
-      newEntryDoc(state.collection?.fields ?? [], state.schema?.authors ?? [], state.me),
-    );
-  }
+  const doc = newEntryDoc(state.collection?.fields ?? [], state.schema?.authors ?? [], state.me);
   state.activeLocale = state.locales[0] ?? "default";
-  clearDirty();
-  markDirty();
-  renderEditor();
+  openEntry(
+    generateDefaultSlug(new Date(), randomSlugSuffix()),
+    true,
+    Object.fromEntries(state.locales.map((loc) => [loc, structuredClone(doc)])),
+  );
   const firstInput = els.form.querySelector('input[type="text"], textarea');
   if (firstInput instanceof HTMLElement) {
     firstInput.focus();
@@ -737,7 +744,7 @@ function renderLocaleTabs(): void {
 
   els.localeSelect.replaceChildren(
     ...state.locales.map((loc) => {
-      const status = getLocaleStatus(loc, state.publishedLocales, state.draftLocales);
+      const status = getLocaleStatus(loc, Object.keys(state.published), Object.keys(draftOfEntry()));
       return el(
         "option",
         { value: loc, selected: loc === state.activeLocale },
@@ -869,20 +876,18 @@ function renderReferenceFieldCard(
 }
 
 function updateBadgesAndActions(): void {
-  const activeIsDraft = state.draftLocales.includes(state.activeLocale) ||
-    (state.locales.length <= 1 && state.hasDraft);
-  const activeIsPublished = state.publishedLocales.includes(state.activeLocale);
+  const activeIsDraft = state.activeLocale in draftOfEntry();
+  const activeIsPublished = state.activeLocale in state.published;
   els.deleteEntryBtn.hidden = !state.collection?.delete || state.isNew || state.slug === null;
-  els.saveDraftBtn.hidden = !state.draftsEnabled || state.isNew;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
   renderLive();
-  els.discardDraftBtn.hidden = !activeIsDraft || state.isNew;
+  els.discardDraftBtn.hidden = !activeIsDraft;
   els.moreMenu.hidden = els.discardDraftBtn.hidden && els.deleteEntryBtn.hidden;
   els.moreMenu.open = false;
   els.saveBtn.textContent = state.locales.length > 1
     ? `Publish ${state.activeLocale.toUpperCase()}`
     : "Publish";
-  if (state.isNew) {
+  if (state.isNew && !activeIsDraft) {
     els.entryBadge.hidden = true;
   } else {
     els.entryBadge.hidden = false;
@@ -936,17 +941,23 @@ function renderEntryMeta(col: Collection, slug: string): void {
       placeholder: "2026-12-23-a4f9c2",
       onInput: (e) => {
         const target = e.target as HTMLInputElement;
-        state.slug = target.value.trim();
-        updatePreviewMeta(state.slug);
-        markDirty();
+        updatePreviewMeta(target.value.trim());
       },
       onBlur: (e) => {
         const target = e.target as HTMLInputElement;
-        const clean = sanitizeSlugInput(target.value) ||
-          generateDefaultSlug(new Date(), randomSlugSuffix());
-        target.value = clean;
-        state.slug = clean;
-        updatePreviewMeta(clean);
+        const next = sanitizeSlugInput(target.value);
+        if (next === "" || listedEntries().some((entry) => entry.slug === next)) {
+          if (next !== state.slug && next !== "") showStatus(`There is an entry ${next} already.`, "err");
+        } else {
+          const written = draftOfEntry();
+          keep({});
+          state.slug = next;
+          keep(written);
+          renderEntries();
+          livePage.follow();
+        }
+        target.value = state.slug ?? "";
+        updatePreviewMeta(target.value);
       },
     });
     const newItems: HTMLElement[] = [
@@ -1130,7 +1141,7 @@ function renderEditor(): void {
     const copyHandler = canCopy
       ? (val: unknown) => {
         doc[field.name] = structuredClone(val);
-        markDirty();
+        edited();
         renderEditor();
       }
       : null;
@@ -1151,7 +1162,7 @@ function renderAuthorsInput(field: Field, container: Record<string, unknown>): H
   const setAuthors = (ids: readonly string[]): void => {
     // An empty list, not a missing key, so that the other locales lose them too.
     container[field.name] = ids;
-    markDirty();
+    edited();
     render();
   };
   const render = (): void => {
@@ -1213,7 +1224,7 @@ function renderField(
             container[field.name] = target.value;
             counter.textContent = `${countChars(target.value)} chars`;
             autoResize(target);
-            markDirty();
+            edited();
           },
         },
         toStringValue(value),
@@ -1264,7 +1275,7 @@ function renderField(
             const target = e.target as HTMLTextAreaElement;
             container[field.name] = target.value;
             counter.textContent = formatStats(target.value);
-            markDirty();
+            edited();
             updateOutline(target.value);
             if (mode !== "edit") {
               preview.innerHTML = renderMarkdownPreview(target.value);
@@ -1320,7 +1331,7 @@ function renderField(
       const refreshMarkdownState = (nextValue: string): void => {
         container[field.name] = nextValue;
         counter.textContent = formatStats(nextValue);
-        markDirty();
+        edited();
         updateOutline(nextValue);
         if (mode !== "edit") {
           preview.innerHTML = renderMarkdownPreview(nextValue);
@@ -1350,7 +1361,6 @@ function renderField(
             method: "POST",
             body: form,
           });
-          uploads.set(res.url, file);
           const snippet = `![${file.name}](${res.url})`;
           const next = insertAtCursor(
             textarea.value,
@@ -1689,9 +1699,9 @@ function renderField(
                 method: "POST",
                 body: form,
               });
-              uploads.set(res.url, file);
               container[field.name] = res.url;
               textInput.value = res.url;
+              edited();
               showStatus(`Uploaded ${res.url}`, "ok");
             } catch (err) {
               showStatus(`Upload failed: ${errorMessage(err)}`, "err");
@@ -1748,7 +1758,7 @@ function renderField(
           : [];
         const commitItems = (): void => {
           container[field.name] = items;
-          markDirty();
+          edited();
         };
         const rerenderScalar = (focusIdx = -1): void => {
           countBadge.textContent = `${items.length} ${items.length === 1 ? "item" : "items"}`;
@@ -1846,7 +1856,7 @@ function renderField(
         : [];
       const commitItems = (): void => {
         container[field.name] = items;
-        markDirty();
+        edited();
       };
 
       const itemTitle = (obj: Readonly<Record<string, unknown>>, idx: number): string => {
@@ -1994,56 +2004,14 @@ function activeLocalePayload(): Record<string, Record<string, unknown>> {
   return { [state.activeLocale]: ensureLocaleDoc(state.activeLocale) };
 }
 
-async function saveDraft(): Promise<void> {
-  if (state.collection === null || state.slug === null) return;
-  clearStatus();
-  // What is saved, whatever is shown by the time it is.
-  const { collection, slug, activeLocale: locale } = state;
-  const edit = unsaved.get(locale);
-  try {
-    const colName = encodeURIComponent(collection.name);
-    await api.requestJSON<unknown>(
-      `/api/collections/${colName}/entries/${encodeURIComponent(slug)}/draft`,
-      {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ locales: activeLocalePayload() }),
-      },
-    );
-    if (state.collection !== collection || state.slug !== slug) return;
-    state.hasDraft = true;
-    markSaved(locale, edit);
-    if (!state.draftLocales.includes(locale)) {
-      state.draftLocales = [...state.draftLocales, locale];
-    }
-    updateBadgesAndActions();
-    renderLocaleTabs();
-    const entries = await api.requestJSON<readonly EntrySummary[]>(
-      `/api/collections/${colName}/entries`,
-    );
-    renderEntries(entries);
-    showStatus(`Draft saved (${locale.toUpperCase()}).`, "ok");
-  } catch (err) {
-    showStatus(`Draft save failed: ${errorMessage(err)}`, "err");
-  }
-}
-
 async function discardDraft(): Promise<void> {
-  if (state.collection === null || state.slug === null) return;
-  try {
-    const colName = encodeURIComponent(state.collection.name);
-    const locQuery = state.locales.length > 1
-      ? `?locale=${encodeURIComponent(state.activeLocale)}`
-      : "";
-    await api.requestJSON<{ ok: boolean }>(
-      `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/draft${locQuery}`,
-      { method: "DELETE" },
-    );
-    await selectEntry(state.slug);
-    showStatus(`Draft discarded (${state.activeLocale.toUpperCase()}).`, "ok");
-  } catch (err) {
-    showStatus(`Discard failed: ${errorMessage(err)}`, "err");
-  }
+  const { collection, slug, activeLocale } = state;
+  if (collection === null || slug === null) return;
+  const rest = without(draftOfEntry(), activeLocale);
+  keep(rest);
+  if (state.isNew && Object.keys(rest).length === 0) await selectCollection(collection.name);
+  else await selectEntry(slug);
+  showStatus(`Draft discarded (${activeLocale.toUpperCase()}).`, "ok");
 }
 
 async function previewDraft(): Promise<void> {
@@ -2108,14 +2076,9 @@ async function publishCurrent(): Promise<void> {
   clearStatus();
   try {
     const colName = encodeURIComponent(state.collection.name);
-    if (state.isNew) {
-      state.slug = sanitizeSlugInput(state.slug) ||
-        generateDefaultSlug(new Date(), randomSlugSuffix());
-    }
     // What is published, whatever is shown by the time it is.
     const { collection, slug, activeLocale: locale } = state;
-    const edit = unsaved.get(locale);
-    const payloadLocales = activeLocalePayload();
+    const payloadLocales = structuredClone(activeLocalePayload());
     const res = state.isNew
       ? await api.requestJSON<SaveResult>(`/api/collections/${colName}/entries`, {
         method: "POST",
@@ -2142,14 +2105,17 @@ async function publishCurrent(): Promise<void> {
       return;
     }
 
-    if (state.collection !== collection || state.slug !== slug) return;
-    state.isNew = false;
-    markSaved(locale, edit);
-    state.draftLocales = state.draftLocales.filter((loc) => loc !== locale);
-    state.hasDraft = state.draftLocales.length > 0;
-    if (!state.publishedLocales.includes(locale)) {
-      state.publishedLocales = [...state.publishedLocales, locale];
+    // What was written since it was sent stays a draft.
+    const written = drafts.get(collection.name, slug);
+    if (JSON.stringify(written[locale]) === JSON.stringify(payloadLocales[locale])) {
+      drafts.set(collection.name, slug, without(written, locale));
     }
+    if (state.collection !== collection || state.slug !== slug) {
+      if (state.collection === collection) await loadEntries();
+      return;
+    }
+    state.isNew = false;
+    state.published = { ...state.published, ...payloadLocales };
     updateBadgesAndActions();
     renderLocaleTabs();
     renderEntryMeta(collection, slug);
@@ -2161,11 +2127,7 @@ async function publishCurrent(): Promise<void> {
       parts.push(`Build OK (${res.build.durationMs}ms)`);
     }
     showStatus(parts.join(" · "), "ok");
-
-    const entries = await api.requestJSON<readonly EntrySummary[]>(
-      `/api/collections/${colName}/entries`,
-    );
-    renderEntries(entries);
+    await loadEntries();
   } catch (err) {
     showStatus(`Publish failed: ${errorMessage(err)}`, "err");
   } finally {
@@ -2192,6 +2154,7 @@ async function deleteCurrentEntry(): Promise<void> {
       );
       return;
     }
+    drafts.set(colName, state.slug, {});
     await selectCollection(colName);
     showStatus("Entry deleted.", "ok");
   } catch (err) {
@@ -2213,11 +2176,11 @@ els.logoutBtn.addEventListener("click", () => {
 });
 els.entrySearch.addEventListener("input", () => {
   state.searchQuery = els.entrySearch.value;
-  renderEntries(state.entries);
+  renderEntries();
 });
 els.draftsOnly.addEventListener("change", () => {
   state.draftsOnly = els.draftsOnly.checked;
-  renderEntries(state.entries);
+  renderEntries();
 });
 els.localeSelect.addEventListener("change", () => {
   const next = switchActiveLocale(
@@ -2240,9 +2203,6 @@ els.compareToggleBtn.addEventListener("click", () => {
 els.deleteEntryBtn.addEventListener("click", () => {
   els.moreMenu.open = false;
   void deleteCurrentEntry();
-});
-els.saveDraftBtn.addEventListener("click", () => {
-  void saveDraft();
 });
 els.liveToggleBtn.addEventListener("click", () => {
   liveOn = !liveOn;
@@ -2273,22 +2233,12 @@ els.sidebarCollapseBtn.addEventListener("click", () => {
 els.sidebarExpandBtn.addEventListener("click", () => {
   setSidebarCollapsed(false);
 });
-els.form.addEventListener("input", () => markDirty());
-els.form.addEventListener("change", () => markDirty());
-globalThis.addEventListener("beforeunload", (e) => {
-  if (unsaved.size > 0) {
-    e.preventDefault();
-  }
-});
+els.form.addEventListener("input", () => edited());
 globalThis.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === "s") {
-    e.preventDefault();
-    if (state.draftsEnabled && !state.isNew) {
-      void saveDraft();
-    } else {
-      void publishCurrent();
-    }
+    e.preventDefault(); // the browser would save this page
+    showStatus("What you write is kept in this browser as you type.");
     return;
   }
   if (mod && !e.shiftKey && e.key === "\\") {

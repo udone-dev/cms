@@ -6,7 +6,7 @@ export interface Draft {
   readonly slug: string;
   /** The entry as the file it would be. */
   readonly content: string;
-  /** The files uploaded since the editor was opened, by URL: the site has none of them yet. */
+  /** The files the entry has that the site may not have yet, by URL. */
   readonly uploads: ReadonlyMap<string, Blob>;
 }
 
@@ -21,10 +21,19 @@ const pauseMs = 100;
 export class LivePage {
   readonly #frame: HTMLIFrameElement;
   readonly #current: () => Draft | null;
+  readonly #giveUp: () => void;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #patience: ReturnType<typeof setTimeout> | undefined;
+  #answers = true;
 
-  /** `current` is the entry to show when it is asked, or null for none. */
-  constructor(pane: HTMLElement, current: () => Draft | null) {
+  readonly #patienceMs: number;
+
+  /**
+   * `current` is the entry to show when it is asked, or null for none.
+   * `patienceMs` is how long the page has to load and answer.
+   */
+  constructor(pane: HTMLElement, current: () => Draft | null, patienceMs = 5_000) {
+    this.#patienceMs = patienceMs;
     const frame = pane.querySelector("iframe");
     const note = pane.querySelector(".live-note");
     if (frame === null || note === null) throw new Error("the live pane lacks its frame or its note");
@@ -33,10 +42,18 @@ export class LivePage {
     frame.addEventListener("load", () => this.#post());
     addEventListener("message", ({ source, data }: MessageEvent<{ readonly problem?: unknown }>) => {
       if (source !== frame.contentWindow) return;
-      const problem = typeof data.problem === "string" ? data.problem : "";
+      clearTimeout(this.#patience);
+      this.#answers = true;
+      say(typeof data.problem === "string" ? data.problem : "");
+    });
+    const say = (problem: string): void => {
       pane.classList.toggle("behind", problem !== "");
       note.textContent = problem === "" ? "" : `Not up to date: ${problem}`;
-    });
+    };
+    this.#giveUp = () => {
+      this.#answers = false;
+      say(`${frame.src} does not answer`);
+    };
   }
 
   /** Has the page follow the entry, once there is a pause. */
@@ -48,11 +65,14 @@ export class LivePage {
   #post(): void {
     const draft = this.#current();
     if (draft === null) return;
-    if (this.#frame.src !== draft.page) {
-      this.#frame.src = draft.page; // which posts once it has loaded
+    clearTimeout(this.#patience);
+    this.#patience = setTimeout(this.#giveUp, this.#patienceMs);
+    const { page, ...message } = draft;
+    if (this.#frame.getAttribute("src") !== page || !this.#answers) {
+      this.#answers = true;
+      this.#frame.src = page; // which posts once it has loaded
       return;
     }
-    const { page, ...message } = draft;
-    this.#frame.contentWindow?.postMessage(message, new URL(page).origin);
+    this.#frame.contentWindow?.postMessage(message, new URL(this.#frame.src).origin);
   }
 }

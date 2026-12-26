@@ -2,8 +2,11 @@
 
 ## [Unreleased]
 
+- **Breaking:** drafts are kept in the browser as you type, and there is no "Save Draft". Nothing asks before you go to another entry, and a new entry has a draft too. Drafts saved by an earlier version are not read: publish them first. The database holds only the accounts of `-auth`, and is made only with it.
 - **Breaking:** the live page is a page of the site that shows drafts, named by a collection's `draft_path`, which the editor posts the entry to. The site needs no `udone`, nothing is copied or run for it, and it works with sign-in on. A site without such a page has no live page. See the README.
-- The live page shows pictures that are not published yet.
+- **Fixed:** an upload took the place of an earlier one of the same name, as `image.png` of each pasted screenshot. Each has a name of its own now, as `image-58e4709c.png`.
+- Ctrl+S no longer publishes a new entry.
+- `-site-id` is the name of the site's directory unless given.
 
 ## [v0.3.0] - 2026-12-25
 

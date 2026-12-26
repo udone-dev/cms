@@ -1,3 +1,4 @@
+import type { Locales } from "./drafts.ts";
 import { test } from "udone:test";
 import { assertContains, assertEquals, assertNotContains, assertRejects } from "./test_assert.ts";
 import {
@@ -9,6 +10,7 @@ import {
   buildEntryFilePath,
   buildEntryPublicUrl,
   entryFile,
+  withDrafts,
   bytesToBase64url,
   chooseDefaultCompareLocale,
   computeSyncedScrollTop,
@@ -654,4 +656,16 @@ test("entryFile writes an entry as a Markdown file", () => {
     entryFile(doc),
     '---\ntitle: "A \\"quoted\\": title"\ndate: "2026-12-26"\nauthors: ["ann"]\n---\n\nText\n',
   );
+});
+
+test("withDrafts marks the drafts, and lists what is not on the site first", () => {
+  const entries: readonly EntrySummary[] = [{ slug: "a", summary: "A" }, { slug: "b", summary: "B" }];
+  const drafts = new Map<string, Locales>([["b", { ja: { title: "B again" } }], ["c", { ja: { title: "" }, en: { title: "C" } }], ["d", {}]]);
+
+  assertEquals(withDrafts(entries, drafts), [
+    { slug: "c", summary: "C", hasDraft: true },
+    { slug: "d", summary: "d", hasDraft: true },
+    { slug: "a", summary: "A", hasDraft: false },
+    { slug: "b", summary: "B", hasDraft: true },
+  ]);
 });

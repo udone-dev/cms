@@ -2,18 +2,19 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
-	"sort"
 	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -38,15 +39,8 @@ type contentStore interface {
 	SaveEntry(ctx context.Context, collectionName, slug string, locales map[string]map[string]any, create bool) (*store.SaveResult, error)
 	DeleteEntry(ctx context.Context, collectionName, slug string) (*store.SaveResult, error)
 	SaveMedia(ctx context.Context, filename string, data []byte) (string, error)
+	GetMedia(ctx context.Context, name string) ([]byte, error)
 	PreviewDraft(ctx context.Context, collectionName, slug string, locales map[string]map[string]any) (store.BuildResult, error)
-}
-
-type draftStore interface {
-	GetDraft(ctx context.Context, collection, slug string) (*store.Draft, error)
-	SaveDraft(ctx context.Context, collection, slug string, locales map[string]map[string]any, updatedBy string) (*store.Draft, error)
-	DeleteDraft(ctx context.Context, collection, slug string) error
-	DeleteDraftLocales(ctx context.Context, collection, slug string, locales []string) error
-	ListDraftSlugs(ctx context.Context, collection string) (map[string]bool, error)
 }
 
 type authService interface {
@@ -65,7 +59,6 @@ type authService interface {
 
 var (
 	_ contentStore = (*store.LocalGitStore)(nil)
-	_ draftStore   = (*store.DraftStore)(nil)
 	_ authService  = (*auth.Service)(nil)
 )
 
@@ -74,7 +67,6 @@ type Config struct {
 	SiteID          string
 	Schema          *schema.Schema
 	Store           contentStore
-	Drafts          draftStore
 	Auth            authService
 	DistDir         string
 	DraftDistDir    string
@@ -91,7 +83,6 @@ type handler struct {
 	siteID          string
 	schema          *schema.Schema
 	store           contentStore
-	drafts          draftStore
 	auth            authService
 	preview         bool
 	draftPreview    bool
@@ -168,7 +159,6 @@ func New(cfg Config) (http.Handler, error) {
 		siteID:          siteID,
 		schema:          cfg.Schema,
 		store:           cfg.Store,
-		drafts:          cfg.Drafts,
 		auth:            cfg.Auth,
 		preview:         previewURL != "",
 		draftPreview:    draftPreviewURL != "",
@@ -201,10 +191,9 @@ func New(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("GET /api/collections/{collection}/entries/{slug}", h.requireAuth(h.handleGetEntry))
 	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}", h.requireCSRF(h.requireAuth(h.handleUpdateEntry)))
 	mux.HandleFunc("DELETE /api/collections/{collection}/entries/{slug}", h.requireCSRF(h.requireAuth(h.handleDeleteEntry)))
-	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleSaveDraft)))
-	mux.HandleFunc("DELETE /api/collections/{collection}/entries/{slug}/draft", h.requireCSRF(h.requireAuth(h.handleDeleteDraft)))
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/preview", h.requireCSRF(h.requireAuth(h.handlePreviewDraft)))
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/publish", h.requireCSRF(h.requireAuth(h.handlePublishEntry)))
+	mux.HandleFunc("GET /api/media/{name}", h.requireAuth(h.handleGetMedia))
 	mux.HandleFunc("POST /api/media", h.requireCSRF(h.requireAuth(h.handleUploadMedia)))
 
 	if cfg.DistDir != "" {
@@ -415,7 +404,6 @@ func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 		"draftPreview":    h.draftPreview,
 		"previewUrl":      h.previewURL,
 		"draftPreviewUrl": h.draftPreviewURL,
-		"drafts":          h.drafts != nil,
 		"auth":            h.auth != nil,
 	})
 }
@@ -612,16 +600,6 @@ func (h *handler) handleListEntries(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if h.drafts != nil {
-		slugs, draftErr := h.drafts.ListDraftSlugs(r.Context(), col)
-		if draftErr != nil {
-			h.logger.Warn("list draft slugs failed", "err", draftErr)
-		} else {
-			for i := range entries {
-				entries[i].HasDraft = slugs[entries[i].Slug]
-			}
-		}
-	}
 	h.writeJSON(w, http.StatusOK, entries)
 }
 
@@ -633,36 +611,7 @@ func (h *handler) handleGetEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	publishedLocales := sortedLocaleKeys(entry.Locales)
-	draftLocales := []string{}
-	resp := map[string]any{
-		"collection":       entry.Collection,
-		"slug":             entry.Slug,
-		"locales":          entry.Locales,
-		"publishedLocales": publishedLocales,
-		"draftLocales":     draftLocales,
-		"hasDraft":         false,
-	}
-	if h.drafts != nil {
-		draft, dErr := h.drafts.GetDraft(r.Context(), col, slug)
-		if dErr == nil {
-			resp["hasDraft"] = true
-			resp["draft"] = draft
-			resp["draftLocales"] = sortedLocaleKeys(draft.Locales)
-		} else if !errors.Is(dErr, store.ErrNotFound) {
-			h.logger.Warn("get draft failed", "err", dErr)
-		}
-	}
-	h.writeJSON(w, http.StatusOK, resp)
-}
-
-func sortedLocaleKeys(m map[string]map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
+	h.writeJSON(w, http.StatusOK, entry)
 }
 
 type savePayload struct {
@@ -698,11 +647,6 @@ func (h *handler) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if h.drafts != nil && (!res.Build.Ran || res.Build.OK) {
-		if delErr := h.drafts.DeleteDraftLocales(r.Context(), col, slug, sortedLocaleKeys(payload.Locales)); delErr != nil {
-			h.logger.Warn("delete draft after update failed", "err", delErr)
-		}
-	}
 	h.writeJSON(w, http.StatusOK, res)
 }
 
@@ -714,78 +658,22 @@ func (h *handler) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if h.drafts != nil && (!res.Build.Ran || res.Build.OK) {
-		if delErr := h.drafts.DeleteDraft(r.Context(), col, slug); delErr != nil {
-			h.logger.Warn("delete draft after entry delete failed", "err", delErr)
-		}
-	}
 	h.writeJSON(w, http.StatusOK, res)
 }
 
-func (h *handler) handleSaveDraft(w http.ResponseWriter, r *http.Request) {
-	if h.drafts == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "draft storage is not enabled"})
-		return
-	}
-	col := r.PathValue("collection")
-	slug := r.PathValue("slug")
+func (h *handler) decodeLocales(w http.ResponseWriter, r *http.Request) (map[string]map[string]any, bool) {
 	var payload savePayload
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
-		return
-	}
-	updatedBy := "local"
-	if u := userFromContext(r.Context()); u != nil {
-		updatedBy = u.Email
-	}
-	draft, err := h.drafts.SaveDraft(r.Context(), col, slug, payload.Locales, updatedBy)
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeJSON(w, http.StatusOK, draft)
-}
-
-func (h *handler) handleDeleteDraft(w http.ResponseWriter, r *http.Request) {
-	if h.drafts == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "draft storage is not enabled"})
-		return
-	}
-	col := r.PathValue("collection")
-	slug := r.PathValue("slug")
-	var locs []string
-	if loc := strings.TrimSpace(r.URL.Query().Get("locale")); loc != "" {
-		locs = []string{loc}
-	}
-	if err := h.drafts.DeleteDraftLocales(r.Context(), col, slug, locs); err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (h *handler) decodeLocalesOrDraft(w http.ResponseWriter, r *http.Request, col, slug string) (map[string]map[string]any, bool) {
-	var payload savePayload
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil && !errors.Is(err, io.EOF) {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
 		return nil, false
 	}
-	locales := payload.Locales
-	if len(locales) == 0 && h.drafts != nil {
-		draft, err := h.drafts.GetDraft(r.Context(), col, slug)
-		if err != nil {
-			h.writeError(w, err)
-			return nil, false
-		}
-		locales = draft.Locales
-	}
-	return locales, true
+	return payload.Locales, true
 }
 
 func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
 	col := r.PathValue("collection")
 	slug := r.PathValue("slug")
-	locales, ok := h.decodeLocalesOrDraft(w, r, col, slug)
+	locales, ok := h.decodeLocales(w, r)
 	if !ok {
 		return
 	}
@@ -807,7 +695,7 @@ func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
 	col := r.PathValue("collection")
 	slug := r.PathValue("slug")
-	locales, ok := h.decodeLocalesOrDraft(w, r, col, slug)
+	locales, ok := h.decodeLocales(w, r)
 	if !ok {
 		return
 	}
@@ -816,12 +704,22 @@ func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if h.drafts != nil && (!res.Build.Ran || res.Build.OK) {
-		if delErr := h.drafts.DeleteDraftLocales(r.Context(), col, slug, sortedLocaleKeys(locales)); delErr != nil {
-			h.logger.Warn("delete draft after publish failed", "err", delErr)
-		}
-	}
 	h.writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) handleGetMedia(w http.ResponseWriter, r *http.Request) {
+	data, err := h.store.GetMedia(r.Context(), r.PathValue("name"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	// An upload may be a page or an SVG with a script, which must not run here.
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Content-Type", cmp.Or(mime.TypeByExtension(path.Ext(r.PathValue("name"))), "application/octet-stream"))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if _, err := w.Write(data); err != nil {
+		h.logger.Warn("write media response failed", "err", err)
+	}
 }
 
 func (h *handler) handleUploadMedia(w http.ResponseWriter, r *http.Request) {

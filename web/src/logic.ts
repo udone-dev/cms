@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import type { Locales } from "./drafts.ts";
 import type { Author, Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
 
 export interface TransportResponse {
@@ -354,6 +355,19 @@ export function buildEntryPublicUrl(
     return `${base}${localePrefix}/`;
   }
   return `${base}${localePrefix}/${col.name}/${cleanSlug}/`;
+}
+
+/** The entries with what is written of them: those that are not on the site yet come first. */
+export function withDrafts(
+  entries: readonly EntrySummary[],
+  drafts: ReadonlyMap<string, Locales>,
+): readonly EntrySummary[] {
+  const slugs = new Set(entries.map((entry) => entry.slug));
+  const added = [...drafts].filter(([slug]) => !slugs.has(slug)).map(([slug, locales]) => {
+    const title = Object.values(locales).map((doc) => doc.title).find((value) => typeof value === "string" && value !== "");
+    return { slug, summary: typeof title === "string" ? title : slug, hasDraft: true };
+  });
+  return [...added, ...entries.map((entry) => ({ ...entry, hasDraft: drafts.has(entry.slug) }))];
 }
 
 /**
