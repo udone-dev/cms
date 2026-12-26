@@ -15,6 +15,11 @@ test("keeps the drafts of each site and collection apart, until they are removed
   again.set("news", "a", without(again.get("news", "a"), "ja"));
   assertEquals(again.get("news", "a"), { en: { title: "a" } });
 
+  localStorage.setItem("udonecms:draft:site/news/damaged", '{"ja":');
+  assertEquals([...again.of("news").keys()].sort(), ["a", "damaged"]);
+  assertEquals(again.get("news", "damaged"), {});
+  again.set("news", "damaged", {});
+
   again.set("news", "a", {});
   assertEquals([...again.of("news")], []);
   assertEquals(again.get("news", "a"), {});

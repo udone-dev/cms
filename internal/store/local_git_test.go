@@ -418,3 +418,20 @@ func TestLocalGitStore_SaveMedia_SameName(t *testing.T) {
 		require.ErrorIs(t, err, ErrNotFound)
 	}
 }
+
+func TestLocalGitStore_SaveEntry_CreateTaken(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewLocalGitStore(Options{RootDir: dir, Schema: testSchema()})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, s.Close()) })
+	post := func(title string) map[string]map[string]any { return map[string]map[string]any{"default": {"title": title}} }
+	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Theirs"), true)
+	require.NoError(t, err)
+
+	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Mine"), true)
+
+	require.ErrorIs(t, err, ErrExists)
+	entry, err := s.GetEntry(t.Context(), "posts", "a")
+	require.NoError(t, err)
+	assert.Equal(t, "Theirs", entry.Locales["default"]["title"])
+}

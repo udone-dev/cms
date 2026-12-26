@@ -762,6 +762,8 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotFound):
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+	case errors.Is(err, store.ErrExists):
+		h.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotAllowed):
 		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 	default:

@@ -30,6 +30,7 @@ var (
 	ErrNotFound    = errors.New("store: entry not found")
 	ErrNotAllowed  = errors.New("store: operation not allowed")
 	ErrInvalidSlug = errors.New("store: invalid slug")
+	ErrExists      = errors.New("store: there is an entry of this name already")
 )
 
 var (
@@ -305,6 +306,15 @@ func (s *LocalGitStore) SaveEntry(
 
 	if create && !col.Create {
 		return nil, fmt.Errorf("%w: creating entries in %q is disabled", ErrNotAllowed, collectionName)
+	}
+	if create {
+		for _, loc := range s.collectionLocales(col) {
+			if _, err := s.root.Stat(s.entryRelPath(col, loc, slug)); err == nil {
+				return nil, fmt.Errorf("%w: %s", ErrExists, slug)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
 	}
 
 	if err := s.checkLocales(col, locales); err != nil {

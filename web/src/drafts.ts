@@ -44,7 +44,12 @@ export class Drafts {
   }
 
   #read(key: string): Locales {
-    const parsed: unknown = JSON.parse(this.#storage.getItem(key) ?? "{}");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(this.#storage.getItem(key) ?? "{}");
+    } catch {
+      return {}; // reason: one that is damaged must not keep the others from being opened
+    }
     if (!isRecord(parsed)) return {};
     return Object.fromEntries(
       Object.entries(parsed).filter((entry): entry is [string, Record<string, unknown>] => isRecord(entry[1])),

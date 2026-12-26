@@ -221,10 +221,11 @@ function edited(): void {
   // or published, before this one is.
   shareDuplicateFields(collection.fields, state.data, activeLocale);
   const before = draftOfEntry();
-  const doc = ensureLocaleDoc(activeLocale);
-  const same = JSON.stringify(doc) === JSON.stringify(state.published[activeLocale]);
-  keep(same ? without(before, activeLocale) : { ...before, [activeLocale]: doc });
-  if (same === activeLocale in before) {
+  // The others too, if they are written at all: they share fields with this one.
+  const written = state.locales.filter((loc) => loc === activeLocale || loc in state.published || loc in before);
+  const changed = written.filter((loc) => JSON.stringify(state.data[loc]) !== JSON.stringify(state.published[loc]));
+  keep(Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])));
+  if (changed.join() !== Object.keys(before).join()) {
     updateBadgesAndActions();
     renderLocaleTabs();
     renderEntries();
@@ -294,8 +295,6 @@ function renderLive(): void {
   const shown = page !== null && liveOn && state.slug !== null;
   els.liveToggleBtn.hidden = page === null;
   els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
-  // The live page shows the same without a build.
-  if (shown) els.previewDraftBtn.hidden = true;
   els.livePane.hidden = !shown;
   els.livePane.parentElement?.classList.toggle("live", shown);
   if (shown) livePage.follow();
@@ -667,16 +666,20 @@ function renderEntries(): void {
   );
 }
 
+/** Counts the entries opened, so that a slow answer does not open one that was left. */
+let openings = 0;
+
 async function selectEntry(slug: string): Promise<void> {
   const col = state.collection;
   if (col === null) return;
   clearStatus();
 
+  const opening = ++openings;
   const isNew = !state.entries.some((entry) => entry.slug === slug);
   const published = isNew ? {} : (await api.requestJSON<EntryResponse>(
     `/api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
   )).locales;
-  if (state.collection !== col) return; // another was chosen meanwhile
+  if (opening !== openings || state.collection !== col) return; // another was chosen meanwhile
   openEntry(slug, isNew, published);
 }
 
@@ -686,8 +689,12 @@ function openEntry(slug: string, isNew: boolean, published: Locales): void {
   state.isNew = isNew;
   state.published = isNew ? {} : structuredClone(published);
   state.data = structuredClone({ ...published, ...draftOfEntry() });
+  // One that is not written yet has what they share.
+  const [source] = Object.keys(state.data);
   for (const loc of state.locales) {
-    ensureLocaleDoc(loc);
+    if (loc in state.data) continue;
+    const docs = { ...(source === undefined ? {} : { [source]: ensureLocaleDoc(source) }), [loc]: ensureLocaleDoc(loc) };
+    shareDuplicateFields(state.collection?.fields ?? [], docs, source ?? loc);
   }
   if (!state.locales.includes(state.activeLocale)) {
     state.activeLocale = state.locales[0] ?? "default";
@@ -709,6 +716,7 @@ function randomSlugSuffix(): string {
 
 function startNewEntry(): void {
   clearStatus();
+  openings++;
   const doc = newEntryDoc(state.collection?.fields ?? [], state.schema?.authors ?? [], state.me);
   state.activeLocale = state.locales[0] ?? "default";
   openEntry(
@@ -2074,6 +2082,7 @@ async function publishCurrent(): Promise<void> {
   if (state.collection === null || state.slug === null) return;
   els.saveBtn.disabled = true;
   clearStatus();
+  let failure = "Publish failed";
   try {
     const colName = encodeURIComponent(state.collection.name);
     // What is published, whatever is shown by the time it is.
@@ -2105,6 +2114,7 @@ async function publishCurrent(): Promise<void> {
       return;
     }
 
+    failure = "Published, but the editor is not up to date; load it again";
     // What was written since it was sent stays a draft.
     const written = drafts.get(collection.name, slug);
     if (JSON.stringify(written[locale]) === JSON.stringify(payloadLocales[locale])) {
@@ -2129,7 +2139,7 @@ async function publishCurrent(): Promise<void> {
     showStatus(parts.join(" · "), "ok");
     await loadEntries();
   } catch (err) {
-    showStatus(`Publish failed: ${errorMessage(err)}`, "err");
+    showStatus(`${failure}: ${errorMessage(err)}`, "err");
   } finally {
     els.saveBtn.disabled = false;
   }
