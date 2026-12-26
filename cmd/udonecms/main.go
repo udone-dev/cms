@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,7 +23,6 @@ import (
 
 	"github.com/udone-dev/cms/internal/auth"
 	"github.com/udone-dev/cms/internal/db"
-	"github.com/udone-dev/cms/internal/live"
 	"github.com/udone-dev/cms/internal/schema"
 	"github.com/udone-dev/cms/internal/server"
 	"github.com/udone-dev/cms/internal/store"
@@ -173,9 +173,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	distRel := fs.String("dist", "", "built output directory relative to -root, in place of the config's build.output")
 	autoCommit := fs.Bool("commit", true, "automatically commit published changes to local Git")
 	autoPush := fs.Bool("push", false, "automatically git push after committing published changes")
-	siteID := fs.String("site-id", "default", "site identifier")
+	siteID := fs.String("site-id", "", "name of the site in the editor (defaults to its directory's)")
 
-	dbPath := fs.String("db", ".udone-cms.db", "SQLite database path (relative to -root, or empty to disable drafts/auth)")
+	dbPath := fs.String("db", ".udone-cms.db", "SQLite database of the accounts with -auth, relative to -root")
 	enableAuth := fs.Bool("auth", false, "enable email magic-link + passkey authentication")
 	adminEmail := fs.String("admin-email", "", "seed an initial admin user (implies -auth)")
 	origin := fs.String("origin", "", "public origin URL for auth cookies and WebAuthn (defaults to http://<addr>)")
@@ -195,6 +195,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
 	}
+	if *siteID == "" {
+		*siteID = filepath.Base(absRoot)
+	}
 	cfgPath := *configRel
 	if !filepath.IsAbs(cfgPath) {
 		cfgPath = filepath.Join(absRoot, cfgPath)
@@ -210,7 +213,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	isUdone, err := live.IsUdone(absRoot)
+	isUdone, err := builtWithUdone(absRoot)
 	if err != nil {
 		// Another tool may read what is no JSON to us, as with comments in it.
 		logger.Warn("not taken as a site built with udone", "err", err)
@@ -221,11 +224,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	build := buildSettings(fs, schema.Build{Command: *buildCmd, Output: *distRel}, sch.Build)
 
 	var conn *sql.DB
-	var draftStore *store.DraftStore
 	var authSvc *auth.Service
 
 	authOn := *enableAuth || strings.TrimSpace(*adminEmail) != ""
-	if *dbPath != "" {
+	if authOn {
 		resolvedDB := *dbPath
 		if !filepath.IsAbs(resolvedDB) {
 			resolvedDB = filepath.Join(absRoot, resolvedDB)
@@ -237,9 +239,6 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		defer func() {
 			retErr = errors.Join(retErr, conn.Close())
 		}()
-		draftStore = store.NewDraftStore(conn, *siteID)
-	} else if authOn {
-		return fmt.Errorf("-auth requires -db to be set")
 	}
 
 	originURL := strings.TrimSpace(*origin)
@@ -284,7 +283,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	}
 
 	draftPreviewDir := ""
-	if build.Command != "" && draftStore != nil {
+	if build.Command != "" {
 		draftPreviewDir = filepath.Join(os.TempDir(), "udonecms-draft-"+*siteID)
 		if err := os.MkdirAll(draftPreviewDir, 0o755); err != nil {
 			return fmt.Errorf("create draft preview dir: %w", err)
@@ -403,25 +402,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		SecureCookie:    secureCookie,
 		Logger:          logger,
 	}
-	if draftStore != nil {
-		serverCfg.Drafts = draftStore
-	}
-	// Before the live page, whose copy of the site is another editor's if one is
-	// at this address already.
 	var listen net.ListenConfig
 	ln, err := listen.Listen(ctx, "tcp", *addr)
 	if err != nil {
 		return err
-	}
-	// udone dev asks for no sign-in, so not with -auth.
-	if isUdone && useLoopbackPreviews && !authOn {
-		copied, site, err := startLive(ctx, gitStore, live.Dir(absRoot, ln.Addr().String()))
-		if err != nil {
-			logger.Warn("the live page is off", "err", err)
-		} else {
-			defer func() { retErr = errors.Join(retErr, site.Close(), copied.Close()) }()
-			serverCfg.Live, serverCfg.LiveURL = copied, site.URL
-		}
 	}
 	if authSvc != nil {
 		serverCfg.Auth = authSvc
@@ -455,9 +439,6 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	if previewURL != "" {
 		ew.printf("  preview: %s\n", previewURL)
 	}
-	if serverCfg.LiveURL != "" {
-		ew.printf("  live:    %s\n", serverCfg.LiveURL)
-	}
 	if draftPreviewURL != "" {
 		ew.printf("  draft:   %s\n", draftPreviewURL)
 	}
@@ -473,17 +454,23 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	}
 }
 
-// startLive copies the site to dir and serves the copy.
-func startLive(ctx context.Context, site *store.LocalGitStore, dir string) (*store.LiveCopy, *live.Site, error) {
-	copied, err := site.NewLiveCopy(dir)
-	if err != nil {
-		return nil, nil, err
+// builtWithUdone reports whether the site at root is: its package.json has
+// udone's settings.
+func builtWithUdone(root string) (bool, error) {
+	content, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
-	served, err := live.Start(ctx, dir)
 	if err != nil {
-		return nil, nil, errors.Join(err, copied.Close())
+		return false, err
 	}
-	return copied, served, nil
+	var manifest struct {
+		Udone json.RawMessage `json:"udone"`
+	}
+	if err := json.Unmarshal(content, &manifest); err != nil {
+		return false, fmt.Errorf("package.json: %w", err)
+	}
+	return manifest.Udone != nil, nil
 }
 
 func isLoopbackHost(host string) bool {

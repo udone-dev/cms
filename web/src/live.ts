@@ -1,91 +1,78 @@
-/** An entry as it is now, and the page of the site that shows it. */
-export interface LiveEntry {
-  /** The page's URL, or "" if it has none. */
+/** An entry as it is now, for the page of the site that shows drafts. */
+export interface Draft {
+  /** The URL of that page. */
   readonly page: string;
-  /** Writes the entry into the copy of the site that the page is served from. */
-  readonly write: () => Promise<void>;
+  readonly locale: string;
+  readonly slug: string;
+  /** The entry as the file it would be. */
+  readonly content: string;
+  /** The files the entry has that the site may not have yet, by URL. */
+  readonly uploads: ReadonlyMap<string, Blob>;
 }
 
-/** Whether the page shows the entry as it is, or why it does not. */
-type LiveStatus =
-  | { readonly kind: "current" }
-  | { readonly kind: "behind"; readonly reason: string };
-
 /** How long typing pauses before the page follows. */
-const pauseMs = 120;
+const pauseMs = 100;
 
 /**
  * The site's own page of the entry being written, in a pane: `pane` holds an
- * iframe, and elements with the classes live-path and live-note.
+ * iframe, and an element with the class live-note. The page takes a Draft by
+ * postMessage, and answers `{ problem }`: why it cannot show it, or null.
  */
 export class LivePage {
-  readonly #pane: HTMLElement;
-  readonly #current: () => LiveEntry | null;
+  readonly #frame: HTMLIFrameElement;
+  readonly #current: () => Draft | null;
+  readonly #giveUp: () => void;
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #writing = false;
+  #patience: ReturnType<typeof setTimeout> | undefined;
+  #answers = true;
 
-  /** `current` is the entry to show when it is asked, or null for none. */
-  constructor(pane: HTMLElement, current: () => LiveEntry | null) {
-    this.#pane = pane;
+  readonly #patienceMs: number;
+
+  /**
+   * `current` is the entry to show when it is asked, or null for none.
+   * `patienceMs` is how long the page has to load and answer.
+   */
+  constructor(pane: HTMLElement, current: () => Draft | null, patienceMs = 5_000) {
+    this.#patienceMs = patienceMs;
+    const frame = pane.querySelector("iframe");
+    const note = pane.querySelector(".live-note");
+    if (frame === null || note === null) throw new Error("the live pane lacks its frame or its note");
+    this.#frame = frame;
     this.#current = current;
+    frame.addEventListener("load", () => this.#post());
+    addEventListener("message", ({ source, data }: MessageEvent<{ readonly problem?: unknown }>) => {
+      if (source !== frame.contentWindow) return;
+      clearTimeout(this.#patience);
+      this.#answers = true;
+      say(typeof data.problem === "string" ? data.problem : "");
+    });
+    const say = (problem: string): void => {
+      pane.classList.toggle("behind", problem !== "");
+      note.textContent = problem === "" ? "" : `Not up to date: ${problem}`;
+    };
+    this.#giveUp = () => {
+      this.#answers = false;
+      say(`${frame.src} does not answer`);
+    };
   }
 
   /** Has the page follow the entry, once there is a pause. */
   follow(): void {
     clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => void this.#update(), pauseMs);
+    this.#timer = setTimeout(() => this.#post(), pauseMs);
   }
 
-  async #update(): Promise<void> {
-    // One at a time, so that an older one never comes last.
-    if (this.#writing) return this.follow();
-    const entry = this.#current();
-    if (entry === null) return;
-    this.#writing = true;
-    try {
-      await entry.write();
-      this.#open(entry.page);
-      this.#say({ kind: "current" });
-    } catch (error) {
-      // An entry half written, as with no title yet. Its own page stays as it
-      // was; another entry's would be taken for it.
-      if (this.#frame().src !== entry.page) this.#open("");
-      this.#say({ kind: "behind", reason: error instanceof Error ? error.message : String(error) });
-    } finally {
-      this.#writing = false;
+  #post(): void {
+    const draft = this.#current();
+    if (draft === null) return;
+    clearTimeout(this.#patience);
+    this.#patience = setTimeout(this.#giveUp, this.#patienceMs);
+    const { page, ...message } = draft;
+    if (this.#frame.getAttribute("src") !== page || !this.#answers) {
+      this.#answers = true;
+      this.#frame.src = page; // which posts once it has loaded
+      return;
     }
-  }
-
-  /**
-   * Shows the page, or none for "", in a frame of its own: the page before may
-   * be about to reload for the same change, which would undo a new address in
-   * its frame.
-   */
-  #open(page: string): void {
-    const frame = this.#frame();
-    if (frame.src === page) return;
-    const next = document.createElement("iframe");
-    next.className = frame.className;
-    next.title = frame.title;
-    if (page !== "") next.src = page;
-    frame.replaceWith(next);
-    this.#part(".live-path").textContent = page === "" ? "" : new URL(page).pathname;
-  }
-
-  #say(status: LiveStatus): void {
-    this.#pane.classList.toggle("behind", status.kind === "behind");
-    this.#part(".live-note").textContent = status.kind === "behind" ? `Not up to date: ${status.reason}` : "";
-  }
-
-  #frame(): HTMLIFrameElement {
-    const frame = this.#pane.querySelector("iframe");
-    if (frame === null) throw new Error("the live pane has no iframe");
-    return frame;
-  }
-
-  #part(selector: string): Element {
-    const part = this.#pane.querySelector(selector);
-    if (part === null) throw new Error(`the live pane has no ${selector}`);
-    return part;
+    this.#frame.contentWindow?.postMessage(message, new URL(this.#frame.src).origin);
   }
 }

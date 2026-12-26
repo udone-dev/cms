@@ -47,16 +47,6 @@ CREATE TABLE IF NOT EXISTS webauthn_sessions (
 	data_json TEXT NOT NULL,
 	expires_at INTEGER NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS drafts (
-	site_id TEXT NOT NULL,
-	collection TEXT NOT NULL,
-	slug TEXT NOT NULL,
-	locales_json TEXT NOT NULL,
-	updated_by TEXT NOT NULL,
-	updated_at INTEGER NOT NULL,
-	PRIMARY KEY (site_id, collection, slug)
-);
 `
 
 // Open opens a SQLite database at path (or ":memory:") and applies idempotent migrations.

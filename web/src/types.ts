@@ -48,6 +48,8 @@ export interface Collection {
   readonly delete: boolean;
   readonly slug?: string;
   readonly previewPath?: string;
+  /** Where the site has its page that shows drafts, if it has one. */
+  readonly draftPath?: string;
   readonly summary?: string;
   readonly sortableFields?: readonly string[];
   readonly fields: readonly Field[];
@@ -72,25 +74,14 @@ export interface EntrySummary {
   readonly summary: string;
   readonly date?: string;
   readonly locales?: readonly string[];
+  /** Whether this browser has a draft of it. */
   readonly hasDraft?: boolean;
-}
-
-export interface Draft {
-  readonly collection: string;
-  readonly slug: string;
-  readonly locales: Record<string, Record<string, unknown>>;
-  readonly updatedBy: string;
-  readonly updatedAt: number;
 }
 
 export interface EntryResponse {
   readonly collection: string;
   readonly slug: string;
   readonly locales: Record<string, Record<string, unknown>>;
-  readonly publishedLocales?: readonly string[];
-  readonly draftLocales?: readonly string[];
-  readonly hasDraft: boolean;
-  readonly draft?: Draft;
 }
 
 export interface BuildResult {
@@ -116,12 +107,9 @@ export interface HealthResponse {
   readonly ok: boolean;
   readonly siteId: string;
   readonly preview: boolean;
-  readonly drafts: boolean;
   readonly draftPreview: boolean;
   readonly previewUrl?: string;
   readonly draftPreviewUrl?: string;
-  /** Where the site's own pages show the entry as it is written, or empty. */
-  readonly liveUrl?: string;
   readonly auth: boolean;
 }
 

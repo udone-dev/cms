@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"sync"
 
 	"github.com/go-webauthn/webauthn/protocol"
 
@@ -76,6 +75,10 @@ func (f *fakeStore) SaveMedia(_ context.Context, filename string, _ []byte) (str
 	return "/uploads/" + filename, nil
 }
 
+func (f *fakeStore) GetMedia(_ context.Context, name string) ([]byte, error) {
+	return []byte("content of " + name), f.err
+}
+
 func (f *fakeStore) PreviewDraft(_ context.Context, _, _ string, _ map[string]map[string]any) (store.BuildResult, error) {
 	if f.err != nil {
 		return store.BuildResult{}, f.err
@@ -84,78 +87,6 @@ func (f *fakeStore) PreviewDraft(_ context.Context, _, _ string, _ map[string]ma
 		return f.previewResult, nil
 	}
 	return store.BuildResult{Ran: true, OK: true}, nil
-}
-
-type fakeDraftStore struct {
-	mu    sync.Mutex
-	draft *store.Draft
-	slugs map[string]bool
-	err   error
-}
-
-var _ draftStore = (*fakeDraftStore)(nil)
-
-func (f *fakeDraftStore) GetDraft(_ context.Context, _, _ string) (*store.Draft, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return nil, f.err
-	}
-	if f.draft == nil {
-		return nil, store.ErrNotFound
-	}
-	return f.draft, nil
-}
-
-func (f *fakeDraftStore) SaveDraft(_ context.Context, col, slug string, locales map[string]map[string]any, by string) (*store.Draft, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return nil, f.err
-	}
-	f.draft = &store.Draft{Collection: col, Slug: slug, Locales: locales, UpdatedBy: by}
-	return f.draft, nil
-}
-
-func (f *fakeDraftStore) DeleteDraft(_ context.Context, _, _ string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return f.err
-	}
-	f.draft = nil
-	return nil
-}
-
-func (f *fakeDraftStore) DeleteDraftLocales(_ context.Context, _, _ string, locales []string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return f.err
-	}
-	if len(locales) == 0 || f.draft == nil {
-		f.draft = nil
-		return nil
-	}
-	for _, loc := range locales {
-		delete(f.draft.Locales, loc)
-	}
-	if len(f.draft.Locales) == 0 {
-		f.draft = nil
-	}
-	return nil
-}
-
-func (f *fakeDraftStore) ListDraftSlugs(_ context.Context, _ string) (map[string]bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.err != nil {
-		return nil, f.err
-	}
-	if f.slugs == nil {
-		return map[string]bool{}, nil
-	}
-	return f.slugs, nil
 }
 
 type fakeAuth struct {
