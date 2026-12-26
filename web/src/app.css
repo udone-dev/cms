@@ -791,6 +791,7 @@
   }
 
   .badge {
+    flex-shrink: 0;
     font-size: var(--text-caption);
     font-weight: 600;
     padding: 3px 10px;
