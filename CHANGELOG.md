@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v0.4.0] - 2026-12-27
 
 - **Breaking:** drafts are kept in the browser as you type, and there is no "Save Draft". Nothing asks before you go to another entry, and a new entry has a draft too. Drafts saved by an earlier version are not read: publish them first. The database holds only the accounts of `-auth`, and is made only with it.
 - **Breaking:** the live page is a page of the site that shows drafts, named by a collection's `draft_path`, which the editor posts the entry to. The site needs no `udone`, nothing is copied or run for it, and it works with sign-in on. A site without such a page has no live page. See the README.
