@@ -175,16 +175,6 @@ func TestNew_AuthAndCSRF(t *testing.T) {
 			wantStatus: http.StatusForbidden,
 			wantSubstr: "admin role required",
 		},
-		"authenticated draft save succeeds": {
-			role:       "admin",
-			method:     http.MethodPut,
-			target:     "/api/collections/company/entries/index/draft",
-			body:       `{"locales":{"ja":{"title":"Draft"}}}`,
-			withCookie: true,
-			withCSRF:   true,
-			wantStatus: http.StatusOK,
-			wantSubstr: `"Draft"`,
-		},
 		"authenticated publish succeeds": {
 			role:       "admin",
 			method:     http.MethodPost,
@@ -206,7 +196,6 @@ func TestNew_AuthAndCSRF(t *testing.T) {
 			h, err := New(Config{
 				Schema: testServerSchema(),
 				Store:  &fakeStore{},
-				Drafts: &fakeDraftStore{},
 				Auth:   fa,
 			})
 			require.NoError(t, err)
@@ -252,39 +241,6 @@ func TestNew_UploadMedia(t *testing.T) {
 	var out map[string]string
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	assert.Equal(t, "/uploads/logo.png", out["url"])
-}
-
-func TestNew_PublishSingleLocalePreservesOtherDraft(t *testing.T) {
-	ds := &fakeDraftStore{
-		draft: &store.Draft{
-			Collection: "company",
-			Slug:       "index",
-			Locales: map[string]map[string]any{
-				"ja": {"title": "JA Draft"},
-				"en": {"title": "EN Draft"},
-			},
-		},
-	}
-	h, err := New(Config{
-		Schema: testServerSchema(),
-		Store:  &fakeStore{},
-		Drafts: ds,
-	})
-	require.NoError(t, err)
-
-	req := httptest.NewRequest(
-		http.MethodPost,
-		"/api/collections/company/entries/index/publish",
-		bytes.NewBufferString(`{"locales":{"ja":{"title":"JA Published"}}}`),
-	)
-	req.Header.Set(csrfHeaderName, csrfHeaderValue)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.NotNil(t, ds.draft)
-	assert.NotContains(t, ds.draft.Locales, "ja")
-	assert.Equal(t, "EN Draft", ds.draft.Locales["en"]["title"])
 }
 
 func TestNew_CSRFAndOriginWithoutAuth(t *testing.T) {

@@ -4,7 +4,8 @@ A lightweight, standalone Go single-binary CMS designed for static sites and the
 
 - Reads a Sveltia / Decap `config.yml` compatibility subset into an internal normalized `Schema IR`.
 - Stores content as Markdown + YAML front matter files (`LocalGitStore`) with automatic local Git commits and optional remote `git push`.
-- Embeds pure-Go SQLite (`modernc.org/sqlite`, zero CGO) for **email magic-link + Passkey (WebAuthn) authentication** and **draft → preview → publish** workflows.
+- Embeds pure-Go SQLite (`modernc.org/sqlite`, zero CGO) for **email magic-link + Passkey (WebAuthn) authentication**, when you turn it on.
+- Keeps **drafts in the browser** as you type, and nowhere else until you publish.
 - In a site built with [Udone](https://udone.dev), shows the entry **on the site's own page as you type**, beside the editor, with nothing to add to the site.
 - Runs any configured build command on publish/draft-preview (e.g. `udone build`).
 - Embeds an admin UI built with [Udone](https://udone.dev) (browser-native CommonMark/GFM preview via `marked` + `DOMPurify`) directly in the Go binary — no Deno, Node.js, external database, or Docker required.
@@ -52,17 +53,38 @@ udonecms serve -admin-email you@example.com
 
 Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated draft builds, and `/preview/` for the live built site.
 
+## Drafts
+
+What you write is kept in this browser at each keystroke, new entries too: go to another entry, close the tab, and it is there when you come back. "Discard draft", under `···`, goes back to what is published. A draft is in one browser alone: it is not on your other computers, and goes with the browser's data for this address.
+
 ## The live page
 
-In a site built with Udone, one whose `package.json` has `"udone"`, the page of the open entry is beside the editor, in the site's own design, and follows what you type. `udonecms serve` makes a copy of the site in the system's temporary directory and runs `udone dev` on it, so your files and Git stay as they are until you publish. It needs `udone` on the `PATH` or in `~/.udone/bin`.
+The page of the open entry can be beside the editor, in the site's own design, and follow what you type. The site shows it with its own components, so there is nothing to build: give the site a page that shows drafts, and name it:
 
-- The page is at `/<collection>/<slug>/`, below `/<locale>/` for other than the default locale. If yours is elsewhere, set the collection's `preview_path`, as `/{{locale}}/blog/{{slug}}/`.
-- An entry that lacks a required field is not shown yet; the bar above the page says which.
-- The copy is made at the start: after changing the site's own code, start the editor again.
-- If there can be no live page, as without `udone`, the editor says why at the start and works without it.
-- There is none with sign-in on, or when the editor is opened at another address than this computer's own: `udone dev` asks nobody who they are.
+```yaml
+site_url: https://example.com
+collections:
+  - name: news
+    draft_path: /draft/
+```
 
-Such a site needs no `build` either: without it, `udone build` and `dist` are used.
+The editor has that page in a frame, and posts it the entry at each pause:
+
+```ts
+addEventListener("message", ({ origin, source, data }) => {
+  if (origin !== "http://127.0.0.1:4199") return; // the editor's
+  // data.content is the Markdown file; data.locale and data.slug name it, and
+  // data.uploads has the files that are not on the site yet, as Blobs by URL.
+  const problem = show(data); // why it cannot be shown, or null
+  source.postMessage({ problem }, { targetOrigin: origin });
+});
+```
+
+[foalk.co.jp](https://foalk.co.jp) is edited this way. What you type goes from one frame of your browser to another, and nowhere else.
+
+## Sites built with Udone
+
+A site whose `package.json` has `"udone"` needs no `build`: without it, `udone build` and `dist` are used.
 
 ## Authors
 
@@ -92,21 +114,20 @@ Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides 
 | `-dist` | `build.output` | Built output directory relative to `-root`, served at `/preview/` |
 | `-commit` | `true` | Automatically commit published changes to local Git |
 | `-push` | `false` | Automatically run `git push` after committing published changes |
-| `-db` | `.udone-cms.db` | SQLite database path (empty disables drafts and auth) |
+| `-db` | `.udone-cms.db` | SQLite database of the accounts, made with `-auth` |
 | `-auth` | `false` | Enable email magic-link + Passkey authentication |
 | `-admin-email` | `""` | Seed initial admin user email (implies `-auth`) |
 | `-origin` | `http://<addr>` | Public origin URL for cookies and WebAuthn |
 | `-rp-id` | origin host | WebAuthn Relying Party ID |
 | `-smtp-host` / `-smtp-port` / `-smtp-user` / `-smtp-pass` / `-smtp-from` | — | SMTP settings for magic-link delivery (logs to stderr when omitted) |
-| `-site-id` | `default` | Internal site identifier (multi-tenant isolation boundary) |
+| `-site-id` | directory's name | Name of the site in the editor; its drafts go by it |
 
 ## Architecture
 
 - `internal/schema` — Normalized `Schema IR` and Sveltia / Decap `config.yml` parser + validator.
 - `internal/db` — Pure-Go SQLite connection and idempotent migrations.
 - `internal/auth` — Magic-link tokens, sessions, rate limiting, SMTP/Log mailers, and WebAuthn Passkeys.
-- `internal/store` — Front matter codec, `DraftStore`, and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
-- `internal/live` — Runs `udone dev` on the copy of the site behind the live page.
+- `internal/store` — Front matter codec and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
 - `internal/server` — JSON API, CSRF guard, session middleware, embedded admin UI, `/preview/`, and `/draft-preview/`.
 - `web/` — Strict TypeScript + semantic CSS admin UI (`marked` + `DOMPurify` in-browser preview), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
 - `internal/ui` — Built admin UI assets embedded into the binary via `go:embed`.

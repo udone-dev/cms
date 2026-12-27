@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import type { Locales } from "./drafts.ts";
 import type { Author, Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
 
 export interface TransportResponse {
@@ -354,6 +355,31 @@ export function buildEntryPublicUrl(
     return `${base}${localePrefix}/`;
   }
   return `${base}${localePrefix}/${col.name}/${cleanSlug}/`;
+}
+
+/** The entries with what is written of them: those that are not on the site yet come first. */
+export function withDrafts(
+  entries: readonly EntrySummary[],
+  drafts: ReadonlyMap<string, Locales>,
+): readonly EntrySummary[] {
+  const slugs = new Set(entries.map((entry) => entry.slug));
+  const added = [...drafts].filter(([slug]) => !slugs.has(slug)).map(([slug, locales]) => {
+    const title = Object.values(locales).map((doc) => doc.title).find((value) => typeof value === "string" && value !== "");
+    return { slug, summary: typeof title === "string" ? title : slug, hasDraft: true };
+  });
+  return [...added, ...entries.map((entry) => ({ ...entry, hasDraft: drafts.has(entry.slug) }))];
+}
+
+/**
+ * An entry as a Markdown file, for the site's page that shows drafts. The server
+ * writes the file that is published; YAML reads JSON, so this says the same.
+ */
+export function entryFile(doc: Readonly<Record<string, unknown>>): string {
+  const { body, ...fields } = doc;
+  const lines = Object.entries(fields)
+    .filter(([, value]) => value !== undefined && value !== null)
+    .map(([name, value]) => `${name}: ${JSON.stringify(value)}\n`);
+  return `---\n${lines.join("")}---\n\n${typeof body === "string" ? body.trim() : ""}\n`;
 }
 
 export function sanitizeSlugInput(raw: string): string {

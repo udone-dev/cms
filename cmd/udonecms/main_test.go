@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -17,7 +16,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/udone-dev/cms/internal/live"
 	"github.com/udone-dev/cms/internal/schema"
 )
 
@@ -80,59 +78,48 @@ func TestRun_NoAuthDisablesAuth(t *testing.T) {
 	require.NoError(t, <-errCh)
 }
 
-// TestRun_WithoutLivePage serves sites whose live page cannot be had: the
-// editor works all the same.
-func TestRun_WithoutLivePage(t *testing.T) {
+// TestRun_AnotherToolsPackageJSON serves a site whose package.json is no JSON.
+func TestRun_AnotherToolsPackageJSON(t *testing.T) {
+	root := testSite(t, "{\n// for another tool\n}")
+	addr := freeAddr(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"serve", "-root", root, "-db", "", "-addr", addr}, &stdout, &stderr) }()
+
+	require.Eventually(t, func() bool {
+		res, err := http.Get("http://" + addr + "/api/health")
+		return err == nil && res.Body.Close() == nil
+	}, 5*time.Second, 25*time.Millisecond)
+
+	cancel()
+	require.NoError(t, <-done)
+	assert.Contains(t, stderr.String(), "not taken as a site built with udone")
+}
+
+func TestBuiltWithUdone(t *testing.T) {
 	tests := map[string]struct {
 		manifest string
-		warning  string
+		want     bool
+		wantErr  bool
 	}{
-		"the site cannot be copied":  {manifest: `{"udone":{}}`, warning: "the live page is off"},
-		"package.json has a comment": {manifest: "{\n// for another tool\n}", warning: "not taken as a site built with udone"},
+		"udone's settings": {manifest: `{"udone":{"plugins":["solid"]}}`, want: true},
+		"another tool's":   {manifest: `{"scripts":{"build":"astro build"}}`},
+		"not JSON":         {manifest: `{`, wantErr: true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			root := testSite(t, tt.manifest)
-			// Nothing can be made below a file.
-			file := filepath.Join(root, "package.json")
-			for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
-				t.Setenv(name, file)
-			}
-			addr := freeAddr(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			var stdout, stderr bytes.Buffer
-			done := make(chan error, 1)
-			go func() { done <- run(ctx, []string{"serve", "-root", root, "-db", "", "-addr", addr}, &stdout, &stderr) }()
+			got, err := builtWithUdone(testSite(t, tt.manifest))
 
-			require.Eventually(t, func() bool {
-				res, err := http.Get("http://" + addr + "/api/health")
-				return err == nil && res.Body.Close() == nil
-			}, 5*time.Second, 25*time.Millisecond)
-
-			cancel()
-			require.NoError(t, <-done)
-			assert.Contains(t, stderr.String(), tt.warning)
+			assert.Equal(t, tt.wantErr, err != nil, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
-}
 
-// TestRun_AddressTaken starts an editor where another one is, whose copy of the
-// site must stay.
-func TestRun_AddressTaken(t *testing.T) {
-	root := testSite(t, `{"udone":{}}`)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	got, err := builtWithUdone(t.TempDir())
 	require.NoError(t, err)
-	defer func() { assert.NoError(t, ln.Close()) }()
-	addr := ln.Addr().String()
-	dir := live.Dir(root, addr)
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	defer func() { assert.NoError(t, os.RemoveAll(dir)) }()
-
-	err = run(t.Context(), []string{"serve", "-root", root, "-db", "", "-addr", addr}, io.Discard, io.Discard)
-
-	require.Error(t, err)
-	assert.DirExists(t, dir)
+	assert.False(t, got, "no package.json")
 }
 
 // testSite is a site with the package.json manifest.

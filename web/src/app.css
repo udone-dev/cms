@@ -266,12 +266,6 @@
     background: var(--warn-fg);
   }
 
-  .live-path {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .live-note {
     margin-left: auto;
     color: var(--muted);
@@ -575,17 +569,6 @@
     max-width: 180px;
   }
 
-  .dirty-dot {
-    font-size: var(--text-caption);
-    font-weight: 600;
-    color: var(--warn-fg);
-    background: var(--warn-bg);
-    border: 1px solid var(--warn-border);
-    border-radius: var(--radius-pill);
-    padding: 3px 10px;
-    white-space: nowrap;
-  }
-
   .topbar-actions {
     display: flex;
     align-items: center;
@@ -808,6 +791,7 @@
   }
 
   .badge {
+    flex-shrink: 0;
     font-size: var(--text-caption);
     font-weight: 600;
     padding: 3px 10px;

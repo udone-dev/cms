@@ -92,7 +92,6 @@
               </svg>
             </button>
             <span id="topbar-title" class="topbar-title">Udone CMS</span>
-            <span id="dirty-indicator" class="dirty-dot" hidden>Unsaved</span>
           </div>
           <div class="topbar-actions">
             <div id="i18n-controls" class="i18n-controls" hidden>
@@ -100,7 +99,6 @@
               <button id="compare-toggle-btn" class="btn-ghost topbar-icon-btn" type="button" aria-pressed="false">Compare</button>
             </div>
             <span id="topbar-sep" class="topbar-sep" aria-hidden="true" hidden></span>
-            <button id="save-draft-btn" class="btn-ghost" type="button" hidden>Save Draft</button>
             <button id="live-toggle-btn" class="btn-ghost" type="button" aria-pressed="true" hidden>Live page</button>
             <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview</button>
             <button id="save-btn" class="btn-primary" type="button" disabled>Publish</button>
@@ -126,7 +124,7 @@
       <aside id="live-pane" class="live-pane" aria-label="Live page" hidden>
         <header class="live-bar">
           <span class="live-dot" aria-hidden="true"></span>
-          <code class="live-path"></code>
+          <strong>As on the site</strong>
           <span class="live-note"></span>
         </header>
         <iframe class="live-frame" title="The page as it will be"></iframe>

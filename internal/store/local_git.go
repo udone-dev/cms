@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ var (
 	ErrNotFound    = errors.New("store: entry not found")
 	ErrNotAllowed  = errors.New("store: operation not allowed")
 	ErrInvalidSlug = errors.New("store: invalid slug")
+	ErrExists      = errors.New("store: there is an entry of this name already")
 )
 
 var (
@@ -43,7 +45,6 @@ type EntrySummary struct {
 	Summary  string   `json:"summary"`
 	Date     string   `json:"date,omitempty"`
 	Locales  []string `json:"locales"`
-	HasDraft bool     `json:"hasDraft,omitempty"`
 }
 
 // Entry holds all locale documents for a single collection entry.
@@ -97,7 +98,6 @@ type LocalGitStore struct {
 	distRelDir      string
 	logger          *slog.Logger
 	mu              sync.Mutex
-	live            *LiveCopy // guarded by mu; nil if there is none
 }
 
 // NewLocalGitStore opens rootDir via os.Root and returns a configured store.
@@ -307,6 +307,15 @@ func (s *LocalGitStore) SaveEntry(
 	if create && !col.Create {
 		return nil, fmt.Errorf("%w: creating entries in %q is disabled", ErrNotAllowed, collectionName)
 	}
+	if create {
+		for _, loc := range s.collectionLocales(col) {
+			if _, err := s.root.Stat(s.entryRelPath(col, loc, slug)); err == nil {
+				return nil, fmt.Errorf("%w: %s", ErrExists, slug)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
+	}
 
 	if err := s.checkLocales(col, locales); err != nil {
 		return nil, err
@@ -496,6 +505,11 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 		return "", fmt.Errorf("store: invalid media filename %q", filename)
 	}
 
+	// Of a name for its content: screenshots are all image.png, and the second
+	// would take the place of the first.
+	ext := path.Ext(safe)
+	safe = fmt.Sprintf("%s-%.4x%s", strings.TrimSuffix(safe, ext), sha256.Sum256(data), ext)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -506,12 +520,6 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 	}
 	if err := s.root.WriteFile(relPath, data, 0o644); err != nil {
 		return "", fmt.Errorf("write media %q: %w", relPath, err)
-	}
-	if s.live != nil {
-		// The upload is done: that the live page lacks it does not undo it.
-		if err := s.live.addMedia(relPath, data); err != nil {
-			s.logger.Warn("the live page lacks an upload", "file", relPath, "err", err)
-		}
 	}
 
 	if s.autoCommit && s.hasGitDir() {
@@ -525,6 +533,23 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 		return "/" + safe, nil
 	}
 	return "/" + strings.TrimLeft(path.Join(publicFolder, safe), "/"), nil
+}
+
+// GetMedia reads an uploaded file by its name.
+func (s *LocalGitStore) GetMedia(ctx context.Context, name string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s.schema.MediaFolder == "" || path.Base(name) != name {
+		return nil, fmt.Errorf("%w: media %q", ErrNotFound, name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := s.root.ReadFile(path.Join(cleanSlash(s.schema.MediaFolder), name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w: media %q", ErrNotFound, name)
+	}
+	return data, err
 }
 
 func (s *LocalGitStore) collectionLocales(col *schema.Collection) []string {

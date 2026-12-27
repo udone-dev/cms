@@ -1,88 +1,62 @@
 import { test } from "udone:test";
-import { type LiveEntry, LivePage } from "./live.ts";
+import { type Draft, LivePage } from "./live.ts";
 import { assertEquals } from "./test_assert.ts";
 
-const first = "about:blank#first";
-const second = "about:blank#second";
-
-/** A pane, and what a reader sees of it once the page has followed an entry. */
-class Pane {
-  readonly element = document.createElement("aside");
-  entry: LiveEntry | null = null;
-  readonly #page: LivePage;
-
-  constructor() {
-    this.element.innerHTML =
-      `<code class="live-path"></code><span class="live-note"></span><iframe class="live-frame" title="Page"></iframe>`;
-    this.#page = new LivePage(this.element, () => this.entry);
-  }
-
-  /** Follows an entry whose write fails for the reason, if there is one. */
-  async follow(page: string, reason?: string): Promise<void> {
-    await new Promise<void>((written) => {
-      this.entry = {
-        page,
-        write: () => {
-          // After the page has dealt with the outcome.
-          setTimeout(written);
-          return reason === undefined ? Promise.resolve() : Promise.reject(new Error(reason));
-        },
-      };
-      this.#page.follow();
-    });
-  }
-
-  get shown(): { readonly page: string; readonly note: string; readonly behind: boolean } {
-    return {
-      page: this.element.querySelector("iframe")?.src ?? "no iframe",
-      note: this.element.querySelector(".live-note")?.textContent ?? "no note",
-      behind: this.element.classList.contains("behind"),
+/** A site's page that shows drafts, but for one with no content. */
+const site = URL.createObjectURL(
+  new Blob([`<script>
+    onmessage = async ({ source, origin, data }) => {
+      const upload = await data.uploads.get("/uploads/a.png")?.text();
+      if (data.content) document.body.textContent = [data.locale, data.slug, data.content, upload].join(" ");
+      source.postMessage({ problem: data.content ? null : "no content" }, origin);
     };
-  }
-}
+  </script>`], { type: "text/html" }),
+);
 
-test("shows the page of an entry that is written", async () => {
-  const pane = new Pane();
+test("the site's page follows the entry, and says when it cannot show it", async () => {
+  const pane = document.createElement("aside");
+  pane.innerHTML = `<span class="live-note"></span><iframe title="Page"></iframe>`;
+  document.body.append(pane);
+  let draft: Draft | null = null;
+  const live = new LivePage(pane, () => draft);
+  const write = (content: string): Promise<void> => {
+    draft = { page: site, locale: "ja", slug: "a", content, uploads: new Map([["/uploads/a.png", new Blob(["picture"])]]) };
+    const answered = new Promise<void>((resolve) => addEventListener("message", () => resolve(), { once: true }));
+    live.follow();
+    return answered;
+  };
+  const shown = () => ({
+    page: pane.querySelector("iframe")?.contentDocument?.body.textContent,
+    note: pane.querySelector(".live-note")?.textContent,
+    behind: pane.classList.contains("behind"),
+  });
 
-  await pane.follow(first);
+  await write("first");
+  assertEquals(shown(), { page: "ja a first picture", note: "", behind: false });
+  await write("");
+  assertEquals(shown(), { page: "ja a first picture", note: "Not up to date: no content", behind: true });
+  await write("second");
+  assertEquals(shown(), { page: "ja a second picture", note: "", behind: false });
 
-  assertEquals(pane.shown, { page: first, note: "", behind: false });
+  pane.remove();
 });
 
-test("keeps an entry's own page while it cannot be written, and says why", async () => {
-  const pane = new Pane();
-  await pane.follow(first);
+test("says when the site's page does not answer, and loads it again", async () => {
+  const pane = document.createElement("aside");
+  pane.innerHTML = `<span class="live-note"></span><iframe title="Page"></iframe>`;
+  document.body.append(pane);
+  const mute = URL.createObjectURL(new Blob(["<p>No such page</p>"], { type: "text/html" }));
+  const live = new LivePage(pane, () => ({ page: mute, locale: "ja", slug: "a", content: "x", uploads: new Map() }), 300);
+  let loads = 0;
+  pane.querySelector("iframe")?.addEventListener("load", () => loads++);
 
-  await pane.follow(first, "no title");
+  live.follow();
+  await new Promise((resolve) => setTimeout(resolve, 900));
+  assertEquals(pane.querySelector(".live-note")?.textContent, `Not up to date: ${mute} does not answer`);
+  const before = loads;
+  live.follow();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assertEquals(loads, before + 1);
 
-  assertEquals(pane.shown, { page: first, note: "Not up to date: no title", behind: true });
-});
-
-test("shows no other entry's page for one that cannot be written", async () => {
-  const pane = new Pane();
-  await pane.follow(first);
-
-  await pane.follow(second, "no title");
-
-  assertEquals(pane.shown, { page: "", note: "Not up to date: no title", behind: true });
-});
-
-test("is up to date again once the entry can be written", async () => {
-  const pane = new Pane();
-  await pane.follow(first, "no title");
-
-  await pane.follow(first);
-
-  assertEquals(pane.shown, { page: first, note: "", behind: false });
-});
-
-test("opens another entry in a new frame, which the old page cannot reload", async () => {
-  const pane = new Pane();
-  await pane.follow(first);
-  const before = pane.element.querySelector("iframe");
-
-  await pane.follow(second);
-
-  assertEquals(pane.element.querySelector("iframe") === before, false);
-  assertEquals(pane.shown.page, second);
+  pane.remove();
 });

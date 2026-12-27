@@ -78,6 +78,7 @@ type Collection struct {
 	Delete         bool     `json:"delete"`
 	Slug           string   `json:"slug,omitempty"`
 	PreviewPath    string   `json:"previewPath,omitempty"`
+	DraftPath      string   `json:"draftPath,omitempty"`
 	Summary        string   `json:"summary,omitempty"`
 	SortableFields []string `json:"sortableFields,omitempty"`
 	Fields         []Field  `json:"fields"`
@@ -222,6 +223,7 @@ type rawCollection struct {
 	Delete         *bool      `yaml:"delete"`
 	Slug           string     `yaml:"slug"`
 	PreviewPath    string     `yaml:"preview_path"`
+	DraftPath      string     `yaml:"draft_path"`
 	Summary        string     `yaml:"summary"`
 	SortableFields []string   `yaml:"sortable_fields"`
 	Fields         []rawField `yaml:"fields"`
@@ -311,6 +313,7 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 			Delete:         del,
 			Slug:           rc.Slug,
 			PreviewPath:    strings.TrimSpace(rc.PreviewPath),
+			DraftPath:      strings.TrimSpace(rc.DraftPath),
 			Summary:        rc.Summary,
 			SortableFields: rc.SortableFields,
 			Fields:         fields,

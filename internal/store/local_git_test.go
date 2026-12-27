@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"testing"
 	"time"
@@ -320,12 +321,12 @@ func TestLocalGitStore_SaveMedia(t *testing.T) {
 		"normal upload": {
 			mediaFolder: "src/content/uploads",
 			filename:    "logo.png",
-			wantURL:     "/uploads/logo.png",
+			wantURL:     "/uploads/logo-58e4709c.png",
 		},
 		"path traversal sanitized": {
 			mediaFolder: "src/content/uploads",
 			filename:    `..\..\my photo.png`,
-			wantURL:     "/uploads/my-photo.png",
+			wantURL:     "/uploads/my-photo-58e4709c.png",
 		},
 		"media folder unset": {
 			mediaFolder: "",
@@ -394,4 +395,43 @@ func TestLocalGitStore_SaveEntry_BuildFailureSkipsCommitAndRestoresFiles(t *test
 	afterBytes, err := os.ReadFile(jaPath)
 	require.NoError(t, err)
 	assert.Equal(t, string(beforeBytes), string(afterBytes))
+}
+
+func TestLocalGitStore_SaveMedia_SameName(t *testing.T) {
+	s, err := NewLocalGitStore(Options{RootDir: t.TempDir(), Schema: testSchema()})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, s.Close()) })
+
+	for _, content := range []string{"first screenshot", "second screenshot"} {
+		url, err := s.SaveMedia(t.Context(), "image.png", []byte(content))
+		require.NoError(t, err)
+		got, err := s.GetMedia(t.Context(), path.Base(url))
+		require.NoError(t, err)
+		assert.Equal(t, content, string(got))
+	}
+	entries, err := os.ReadDir(filepath.Join(s.rootDir, "src/content/uploads"))
+	require.NoError(t, err)
+	assert.Len(t, entries, 2, "neither takes the place of the other")
+
+	for _, name := range []string{"none.png", "../../../config.yml"} {
+		_, err := s.GetMedia(t.Context(), name)
+		require.ErrorIs(t, err, ErrNotFound)
+	}
+}
+
+func TestLocalGitStore_SaveEntry_CreateTaken(t *testing.T) {
+	dir := t.TempDir()
+	s, err := NewLocalGitStore(Options{RootDir: dir, Schema: testSchema()})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, s.Close()) })
+	post := func(title string) map[string]map[string]any { return map[string]map[string]any{"default": {"title": title}} }
+	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Theirs"), true)
+	require.NoError(t, err)
+
+	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Mine"), true)
+
+	require.ErrorIs(t, err, ErrExists)
+	entry, err := s.GetEntry(t.Context(), "posts", "a")
+	require.NoError(t, err)
+	assert.Equal(t, "Theirs", entry.Locales["default"]["title"])
 }

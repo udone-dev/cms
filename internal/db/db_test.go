@@ -32,7 +32,7 @@ func TestOpen_MigrationsIdempotent(t *testing.T) {
 	}
 	require.NoError(t, rows.Err())
 
-	for _, want := range []string{"users", "magic_links", "sessions", "passkeys", "webauthn_sessions", "drafts"} {
+	for _, want := range []string{"users", "magic_links", "sessions", "passkeys", "webauthn_sessions"} {
 		assert.Contains(t, tables, want)
 	}
 }
