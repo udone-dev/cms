@@ -1,0 +1,17 @@
+// cms.udone.dev/app: the editor, and the Worker in web/src/worker that reads and
+// commits a site's content on GitHub. Deployed by .github/workflows/app.yml.
+// Its settings, listed in the README, are the Worker's own, not in this file.
+{
+  "name": "udone-cms-app",
+  "main": "../web/src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "../web/dist" },
+  "routes": [
+    { "pattern": "cms.udone.dev/app", "zone_name": "udone.dev" },
+    { "pattern": "cms.udone.dev/app/*", "zone_name": "udone.dev" }
+  ],
+  "keep_vars": true,
+  "observability": { "enabled": true },
+  "workers_dev": false,
+  "preview_urls": false
+}

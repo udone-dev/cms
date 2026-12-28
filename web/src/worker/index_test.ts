@@ -1,0 +1,169 @@
+import { test } from "udone:test";
+import { assertEquals } from "../test_assert.ts";
+import type { Change, Repository, Snapshot } from "./github.ts";
+import { answer } from "./index.ts";
+
+const config = `
+i18n: { locales: [ja, en], default_locale: ja }
+media_folder: src/uploads
+public_folder: /uploads
+collections:
+  - name: news
+    folder: src/news
+    i18n: true
+    summary: "{{date}} {{title}}"
+    fields: [{ name: title }, { name: date }, { name: body, widget: markdown, required: false }]
+`;
+
+/** A branch in memory. */
+class FakeRepository implements Repository {
+  readonly files: Map<string, string>;
+  readonly messages: string[] = [];
+
+  constructor(files: Readonly<Record<string, string>> = {}) {
+    this.files = new Map(Object.entries({ "admin/config.yml": config, ...files }));
+  }
+
+  read(paths: readonly string[]): Promise<Snapshot> {
+    const files = [...this.files].filter(([file]) =>
+      paths.some((path) => file === path || file.slice(0, file.lastIndexOf("/")) === path)
+    );
+    return Promise.resolve({ head: String(this.messages.length), files: new Map(files) });
+  }
+
+  raw(path: string): Promise<ArrayBuffer | null> {
+    const file = this.files.get(path);
+    return Promise.resolve(file === undefined ? null : new TextEncoder().encode(file).buffer);
+  }
+
+  commit(_head: string, message: string, changes: readonly Change[]): Promise<string> {
+    for (const { path, content } of changes) {
+      if (content) this.files.set(path, new TextDecoder().decode(content));
+      else this.files.delete(path);
+    }
+    this.messages.push(message);
+    return Promise.resolve("0123456789abcdef");
+  }
+}
+
+const file = (title: string, date: string): string => `---\ntitle: ${title}\ndate: "${date}"\n---\n\ntext\n`;
+const news = (): FakeRepository =>
+  new FakeRepository({
+    "src/news/ja/old.md": file("古い", "2026-01-01"),
+    "src/news/ja/new.md": file("新しい", "2026-02-01"),
+    "src/news/en/new.md": file("New", "2026-02-01"),
+  });
+
+async function ask(repository: Repository, method: string, path: string, body?: unknown): Promise<[number, unknown]> {
+  const res = await answer(
+    new Request(`https://cms.example/app/api/${path}`, {
+      method,
+      headers: { "X-Requested-With": "udone-cms" },
+      body: body instanceof FormData ? body : JSON.stringify(body),
+    }),
+    "site",
+    repository,
+  );
+  return [res.status, await res.json()];
+}
+
+const fields = { title: "題", date: "2026-03-01", body: "text" };
+
+test("lists the entries of the main language, the newest first", async () => {
+  assertEquals(await ask(news(), "GET", "collections/news/entries"), [200, [
+    { slug: "new", summary: "2026-02-01 新しい", date: "2026-02-01", locales: ["ja", "en"] },
+    { slug: "old", summary: "2026-01-01 古い", date: "2026-01-01", locales: ["ja"] },
+  ]]);
+});
+
+test("lists the others when one entry cannot be read", async () => {
+  const repository = news();
+  repository.files.set("src/news/ja/bad.md", "---\ntitle: x\n");
+
+  const [, entries] = await ask(repository, "GET", "collections/news/entries");
+
+  assertEquals(Array.isArray(entries) && entries.length, 3);
+});
+
+test("opens an entry with every language it has", async () => {
+  assertEquals(await ask(news(), "GET", "collections/news/entries/new"), [200, {
+    collection: "news",
+    slug: "new",
+    locales: {
+      ja: { title: "新しい", date: "2026-02-01", body: "text" },
+      en: { title: "New", date: "2026-02-01", body: "text" },
+    },
+  }]);
+});
+
+test("publishes one language as one commit, and leaves the other", async () => {
+  const repository = news();
+
+  const answered = await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { ja: fields } });
+
+  assertEquals(answered, [200, { commit: "0123456", pushed: true }]);
+  assertEquals(repository.files.get("src/news/ja/new.md"), file("題", "2026-03-01"));
+  assertEquals(repository.files.get("src/news/en/new.md"), file("New", "2026-02-01"));
+  assertEquals(repository.messages, ["cms(news): update new"]);
+});
+
+test("makes no commit when nothing changed", async () => {
+  const repository = news();
+  const same = { title: "新しい", date: "2026-02-01", body: "text" };
+
+  assertEquals(await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { ja: same } }), [200, {}]);
+  assertEquals(repository.messages, []);
+});
+
+test("deletes an entry in every language", async () => {
+  const repository = news();
+
+  await ask(repository, "DELETE", "collections/news/entries/new");
+
+  assertEquals([...repository.files.keys()], ["admin/config.yml", "src/news/ja/old.md"]);
+});
+
+const refused: Readonly<Record<string, readonly [string, string, unknown, number]>> = {
+  "a new entry in the place of another": ["POST", "collections/news/entries", { slug: "old", locales: { ja: fields } }, 409],
+  "a name that leads out of the folder": ["POST", "collections/news/entries", { slug: "../x", locales: { ja: fields } }, 400],
+  "a language that leads out of the folder": ["POST", "collections/news/entries/new/publish", { locales: { "../../x": fields } }, 400],
+  "an entry without a title": ["POST", "collections/news/entries/new/publish", { locales: { ja: { ...fields, title: "" } } }, 400],
+  "an upload outside the media folder": ["GET", "media/..%2Fnews%2Fja%2Fold.md", undefined, 404],
+  "a collection that is not there": ["GET", "collections/x/entries", undefined, 404],
+};
+for (const [name, [method, path, body, status]] of Object.entries(refused)) {
+  test(`refuses ${name}`, async () => {
+    const repository = news();
+
+    const [answered] = await ask(repository, method, path, body);
+
+    assertEquals([answered, repository.messages], [status, []]);
+  });
+}
+
+test("refuses a change that a form of another website could send", async () => {
+  const repository = news();
+
+  const res = await answer(
+    new Request("https://cms.example/app/api/collections/news/entries/new", { method: "DELETE" }),
+    "site",
+    repository,
+  );
+
+  assertEquals([res.status, repository.messages], [403, []]);
+});
+
+test("keeps two uploads of one name apart, and builds no site for them", async () => {
+  const repository = news();
+  const send = async (content: string): Promise<unknown> => {
+    const form = new FormData();
+    form.set("file", new File([content], "image.png"));
+    return (await ask(repository, "POST", "media", form))[1];
+  };
+
+  const sent = [await send("one"), await send("two")];
+
+  assertEquals(sent, [{ url: "/uploads/image-7692c3ad.png" }, { url: "/uploads/image-3fc4ccfe.png" }]);
+  assertEquals(repository.files.get("src/uploads/image-3fc4ccfe.png"), "two");
+  assertEquals(repository.messages.every((message) => message.endsWith("[skip ci]")), true);
+});

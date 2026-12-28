@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- The editor can be a page that people sign in to, with nothing to install: a Cloudflare Worker that commits to GitHub. See [In the browser alone](./README.md#in-the-browser-alone).
+
 ## [v0.4.0] - 2026-12-27
 
 - **Breaking:** drafts are kept in the browser as you type, and there is no "Save Draft". Nothing asks before you go to another entry, and a new entry has a draft too. Drafts saved by an earlier version are not read: publish them first. The database holds only the accounts of `-auth`, and is made only with it.

@@ -2,7 +2,8 @@
   "version": "5",
   "specifiers": {
     "npm:dompurify@^3.2.0": "3.5.2",
-    "npm:marked@18": "18.4.2"
+    "npm:marked@18": "18.4.2",
+    "npm:yaml@^2.9.0": "2.9.1"
   },
   "npm": {
     "@types/trusted-types@2.0.7": {
@@ -16,6 +17,10 @@
     },
     "marked@18.4.2": {
       "integrity": "sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ==",
+      "bin": true
+    },
+    "yaml@2.9.1": {
+      "integrity": "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==",
       "bin": true
     }
   }
