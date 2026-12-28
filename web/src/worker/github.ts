@@ -16,6 +16,11 @@ export interface Change {
   readonly content: Uint8Array | null;
 }
 
+export interface Message {
+  readonly headline: string;
+  readonly body: string;
+}
+
 /** Where a site is kept. */
 export interface Repository {
   /** Reads files, and the files of folders, without those of folders in them. */
@@ -23,7 +28,7 @@ export interface Repository {
   /** Reads one file of any kind. */
   raw(path: string): Promise<ArrayBuffer | null>;
   /** Makes one commit on the branch, if it is still at `head`, and returns its ID. */
-  commit(head: string, message: string, changes: readonly Change[]): Promise<string>;
+  commit(head: string, message: Message, changes: readonly Change[]): Promise<string>;
 }
 
 export interface GitHubOptions {
@@ -86,14 +91,14 @@ export class GitHub implements Repository {
     return (await ok(res)).arrayBuffer();
   }
 
-  async commit(head: string, message: string, changes: readonly Change[]): Promise<string> {
+  async commit(head: string, message: Message, changes: readonly Change[]): Promise<string> {
     const data = await this.#graphql(
       "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }",
       {
         input: {
           branch: { repositoryNameWithOwner: this.#options.repo, branchName: this.#options.branch },
           expectedHeadOid: head,
-          message: { headline: message },
+          message,
           fileChanges: {
             additions: changes.flatMap(({ path, content }) => content ? [{ path, contents: base64(content) }] : []),
             deletions: changes.flatMap(({ path, content }) => content ? [] : [{ path }]),

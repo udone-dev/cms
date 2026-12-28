@@ -1,6 +1,6 @@
 import { isRecord } from "./json.ts";
 
-/** Checks that Cloudflare Access let a request through, which it says in a signed header. */
+/** Tells whom Cloudflare Access let through, which it says in a signed header. */
 export class Access {
   readonly #team: string;
   readonly #audience: string;
@@ -14,26 +14,29 @@ export class Access {
     this.#fetch = get;
   }
 
-  async allows(request: Request): Promise<boolean> {
+  /** The email address of whoever sent a request, or null if Access did not let it through. */
+  async who(request: Request): Promise<string | null> {
     const [header, claims, signature] = (request.headers.get("Cf-Access-Jwt-Assertion") ?? "").split(".");
-    if (!header || !claims || !signature) return false;
+    if (!header || !claims || !signature) return null;
     try {
       const { kid } = decode(header);
-      const { iss, aud, exp } = decode(claims);
-      if (iss !== this.#team || !Array.isArray(aud) || !aud.includes(this.#audience)) return false;
-      if (typeof exp !== "number" || exp * 1000 < Date.now()) return false;
+      const { iss, aud, exp, email } = decode(claims);
+      if (iss !== this.#team || !Array.isArray(aud) || !aud.includes(this.#audience)) return null;
+      if (typeof exp !== "number" || exp * 1000 < Date.now()) return null;
+      if (typeof email !== "string" || email === "") return null; // a service token, which is no one
       const key = typeof kid === "string" ? await this.#key(kid) : undefined;
-      if (!key) return false;
+      if (!key) return null;
       const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
-      return await crypto.subtle.verify(
+      const signed = await crypto.subtle.verify(
         algorithm,
         await crypto.subtle.importKey("jwk", key, algorithm, false, ["verify"]),
         bytes(signature),
         new TextEncoder().encode(`${header}.${claims}`),
       );
+      return signed ? email : null;
     } catch (err) {
       console.error("access:", err);
-      return false;
+      return null;
     }
   }
 
