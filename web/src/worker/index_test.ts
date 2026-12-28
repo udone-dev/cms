@@ -40,6 +40,14 @@ class FakeRepository implements Repository {
     return Promise.resolve(typeof file !== "string" ? null : new TextEncoder().encode(file).buffer);
   }
 
+  recent(): Promise<never> {
+    return Promise.reject(new Error("not asked for"));
+  }
+
+  checks(): Promise<never> {
+    return Promise.reject(new Error("not asked for"));
+  }
+
   commit(_head: string, message: Message, changes: readonly Change[]): Promise<string> {
     if (this.late-- > 0) return Promise.reject(new RequestError(409, "changed"));
     for (const { path, content } of changes) {

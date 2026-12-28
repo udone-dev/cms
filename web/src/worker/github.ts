@@ -21,6 +21,24 @@ export interface Message {
   readonly body: string;
 }
 
+export interface Commit {
+  readonly id: string;
+  readonly message: string;
+  /** In milliseconds. */
+  readonly date: number;
+}
+
+/** Something that is run for a commit, as a build of the site. */
+export interface Check {
+  /** Of what it is a run: the same commit may have several. */
+  readonly name: string;
+  /** In milliseconds. */
+  readonly started: number;
+  /** Null until it ends. */
+  readonly conclusion: string | null;
+  readonly url: string;
+}
+
 /** Where a site is kept. */
 export interface Repository {
   /** Reads files, and the files of folders, without those of folders in them. */
@@ -29,6 +47,10 @@ export interface Repository {
   raw(path: string): Promise<ArrayBuffer | null>;
   /** Makes one commit on the branch, if it is still at `head`, and returns its ID. */
   commit(head: string, message: Message, changes: readonly Change[]): Promise<string>;
+  /** The last few commits of the branch, the newest first. */
+  recent(): Promise<readonly Commit[]>;
+  /** What is run for a commit; null if that may not be read. */
+  checks(commit: string): Promise<readonly Check[] | null>;
 }
 
 export interface GitHubOptions {
@@ -109,6 +131,29 @@ export class GitHub implements Repository {
     return String(record(record(data.createCommitOnBranch).commit).oid);
   }
 
+  async recent(): Promise<readonly Commit[]> {
+    const { repo, branch } = this.#options;
+    const res = await this.#fetch(`/repos/${repo}/commits?per_page=10&sha=${encodeURIComponent(branch)}`, await this.#bearer());
+    const found: unknown = await (await ok(res)).json();
+    return (Array.isArray(found) ? found : []).map((each: unknown) => {
+      const { sha, commit } = record(each);
+      const { message, committer } = record(commit);
+      return { id: String(sha), message: String(message), date: Date.parse(String(record(committer).date)) };
+    });
+  }
+
+  async checks(commit: string): Promise<readonly Check[] | null> {
+    const res = await this.#fetch(`/repos/${this.#options.repo}/commits/${commit}/check-runs?per_page=100`, await this.#bearer());
+    if (res.status === 403) return null; // the app has no permission "Checks"
+    const { check_runs: runs } = record(await (await ok(res)).json());
+    return (Array.isArray(runs) ? runs : []).map(record).map(({ name, started_at: started, conclusion, html_url: url }) => ({
+      name: String(name),
+      started: typeof started === "string" ? Date.parse(started) : Infinity, // one that waits is the newest
+      conclusion: typeof conclusion === "string" ? conclusion : null,
+      url: String(url),
+    }));
+  }
+
   async #graphql(query: string, variables: Record<string, unknown>): Promise<Record<string, unknown>> {
     const res = await ok(
       await this.#fetch("/graphql", await this.#bearer(), {
@@ -137,7 +182,7 @@ export class GitHub implements Repository {
       await (await ok(
         await this.#fetch(`/app/installations/${String(installation.id)}/access_tokens`, jwt, {
           method: "POST",
-          body: JSON.stringify({ repositories: [this.#ownerAndName().name], permissions: { contents: "write" } }),
+          body: JSON.stringify({ repositories: [this.#ownerAndName().name] }),
         }),
       )).json(),
     );
