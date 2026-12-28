@@ -15,8 +15,8 @@ export class Access {
   }
 
   async allows(request: Request): Promise<boolean> {
-    const [header, claims, signature, ...rest] = (request.headers.get("Cf-Access-Jwt-Assertion") ?? "").split(".");
-    if (!header || !claims || !signature || rest.length > 0) return false;
+    const [header, claims, signature] = (request.headers.get("Cf-Access-Jwt-Assertion") ?? "").split(".");
+    if (!header || !claims || !signature) return false;
     try {
       const { kid } = decode(header);
       const { iss, aud, exp } = decode(claims);

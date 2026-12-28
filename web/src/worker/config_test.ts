@@ -22,6 +22,15 @@ collections:
   ]);
 });
 
+test("shares fields by YAML merge keys", () => {
+  const { collections: [posts] } = parseConfig(`
+shared: &title { name: title, label: Title }
+collections: [{ name: a, folder: a, fields: [{ <<: *title, label: Heading }] }]
+`);
+
+  assertEquals([posts?.fields[0]?.name, posts?.fields[0]?.label], ["title", "Heading"]);
+});
+
 test("refuses a widget the editor does not have", () => {
   assertThrows(
     () => parseConfig("collections: [{ name: a, folder: a, fields: [{ name: b, widget: map }] }]"),

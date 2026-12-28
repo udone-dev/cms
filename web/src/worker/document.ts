@@ -11,7 +11,7 @@ export function parseDocument(file: string): Fields {
   if (!text.startsWith("---\n")) return { body: text.trim() };
   const end = `${text}\n`.indexOf("\n---\n", 3);
   if (end < 0) throw new Error("the front matter has no end");
-  const fields: unknown = parse(text.slice(4, end + 1)) ?? {};
+  const fields: unknown = parse(text.slice(4, end + 1), { merge: true }) ?? {};
   if (!isRecord(fields)) throw new Error("the front matter is not a mapping");
   return { ...fields, body: text.slice(end + 5).trim() };
 }

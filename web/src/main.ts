@@ -585,7 +585,7 @@ function renderCollections(): void {
           class: `nav-item ${state.collection?.name === col.name ? "active" : ""}`,
           onClick: () => {
             if (state.collection?.name === col.name) return;
-            void selectCollection(col.name);
+            opened(selectCollection(col.name));
           },
         },
         col.label || col.name,
@@ -594,45 +594,57 @@ function renderCollections(): void {
   );
 }
 
+/** Says so if what was clicked did not open. */
+function opened(opening: Promise<void>): void {
+  opening.catch((err) => showStatus(`Could not open it: ${errorMessage(err)}`, "err"));
+}
+
 async function selectCollection(name: string): Promise<void> {
   if (state.schema === null) return;
   clearStatus();
   const col = state.schema.collections.find((c) => c.name === name);
   if (col === undefined) return;
 
+  const opening = ++openings;
+  const entries = await fetchEntries(col);
+  if (opening !== openings) return; // another was chosen meanwhile
   state.collection = col;
+  state.entries = entries;
   state.locales = getCollectionLocales(col, state.schema);
   state.activeLocale = state.locales[0] ?? "default";
   els.newEntryBtn.hidden = !col.create;
   renderCollections();
 
-  await loadEntries();
+  // Closed before another opens: until then it could be taken for one of this collection.
   const firstEntry = listedEntries()[0];
-  if (firstEntry !== undefined) {
-    await selectEntry(firstEntry.slug);
-  } else {
-    state.slug = null;
-    state.data = {};
-    els.entryTitle.textContent = col.label || col.name;
-    els.entryBadge.hidden = true;
-    els.entryMeta.textContent = "No entries yet";
-    els.saveBtn.disabled = true;
-    els.previewDraftBtn.hidden = true;
-    els.discardDraftBtn.hidden = true;
-    els.moreMenu.hidden = true;
-    els.i18nControls.hidden = true;
-    els.topbarSep.hidden = true;
-    els.topbarTitle.textContent = col.label || col.name;
-    els.form.replaceChildren();
-    renderLive();
-  }
+  state.slug = null;
+  state.data = {};
+  els.entryTitle.textContent = col.label || col.name;
+  els.entryBadge.hidden = true;
+  els.entryMeta.textContent = firstEntry === undefined ? "No entries yet" : "";
+  els.saveBtn.disabled = true;
+  els.previewDraftBtn.hidden = true;
+  els.discardDraftBtn.hidden = true;
+  els.moreMenu.hidden = true;
+  els.i18nControls.hidden = true;
+  els.topbarSep.hidden = true;
+  els.topbarTitle.textContent = col.label || col.name;
+  els.form.replaceChildren();
+  renderLive();
+  renderEntries();
+  if (firstEntry !== undefined) await selectEntry(firstEntry.slug);
+}
+
+function fetchEntries(col: Collection): Promise<readonly EntrySummary[]> {
+  return api.requestJSON<readonly EntrySummary[]>(`api/collections/${encodeURIComponent(col.name)}/entries`);
 }
 
 async function loadEntries(): Promise<void> {
-  if (state.collection === null) return;
-  state.entries = await api.requestJSON<readonly EntrySummary[]>(
-    `api/collections/${encodeURIComponent(state.collection.name)}/entries`,
-  );
+  const col = state.collection;
+  if (col === null) return;
+  const entries = await fetchEntries(col);
+  if (state.collection !== col) return;
+  state.entries = entries;
   renderEntries();
 }
 
@@ -651,7 +663,7 @@ function renderEntries(): void {
           class: `nav-item ${state.slug === entry.slug ? "active" : ""}`,
           onClick: () => {
             if (state.slug === entry.slug) return;
-            void selectEntry(entry.slug);
+            opened(selectEntry(entry.slug));
           },
         },
         el(
@@ -1370,6 +1382,10 @@ function renderField(
             body: form,
           });
           const snippet = `![${file.name}](${res.url})`;
+          if (!textarea.isConnected) {
+            showStatus(`Uploaded, but its entry is no longer open. To add it there: ${snippet}`, "ok");
+            return;
+          }
           const next = insertAtCursor(
             textarea.value,
             textarea.selectionStart,
@@ -1707,6 +1723,10 @@ function renderField(
                 method: "POST",
                 body: form,
               });
+              if (!textInput.isConnected) {
+                showStatus(`Uploaded, but its entry is no longer open. To add it there: ${res.url}`, "ok");
+                return;
+              }
               container[field.name] = res.url;
               textInput.value = res.url;
               edited();

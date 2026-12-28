@@ -1,5 +1,5 @@
 {
-  "lock": "24458299a90656aa",
+  "lock": "997e302f79284127",
   "imports": {
     "dompurify": "dompurify@3.5.2/dist/purify.es.mjs",
     "marked": "marked@18.4.2/lib/marked.esm.js"

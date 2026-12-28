@@ -1,5 +1,6 @@
 import { test } from "udone:test";
 import { assertEquals } from "../test_assert.ts";
+import { RequestError } from "./errors.ts";
 import type { Change, Repository, Snapshot } from "./github.ts";
 import { answer } from "./index.ts";
 
@@ -17,8 +18,10 @@ collections:
 
 /** A branch in memory. */
 class FakeRepository implements Repository {
-  readonly files: Map<string, string>;
+  readonly files: Map<string, string | null>;
   readonly messages: string[] = [];
+  /** How many commits fail because another came first. */
+  late = 0;
 
   constructor(files: Readonly<Record<string, string>> = {}) {
     this.files = new Map(Object.entries({ "admin/config.yml": config, ...files }));
@@ -33,10 +36,11 @@ class FakeRepository implements Repository {
 
   raw(path: string): Promise<ArrayBuffer | null> {
     const file = this.files.get(path);
-    return Promise.resolve(file === undefined ? null : new TextEncoder().encode(file).buffer);
+    return Promise.resolve(typeof file !== "string" ? null : new TextEncoder().encode(file).buffer);
   }
 
   commit(_head: string, message: string, changes: readonly Change[]): Promise<string> {
+    if (this.late-- > 0) return Promise.reject(new RequestError(409, "changed"));
     for (const { path, content } of changes) {
       if (content) this.files.set(path, new TextDecoder().decode(content));
       else this.files.delete(path);
@@ -83,6 +87,16 @@ test("lists the others when one entry cannot be read", async () => {
   const [, entries] = await ask(repository, "GET", "collections/news/entries");
 
   assertEquals(Array.isArray(entries) && entries.length, 3);
+});
+
+test("lists an entry too long to edit, and does not open it", async () => {
+  const repository = news();
+  repository.files.set("src/news/ja/old.md", null);
+
+  const [listed] = await ask(repository, "GET", "collections/news/entries");
+  const [opened] = await ask(repository, "GET", "collections/news/entries/old");
+
+  assertEquals([listed, opened], [200, 413]);
 });
 
 test("opens an entry with every language it has", async () => {
@@ -153,15 +167,27 @@ test("refuses a change that a form of another website could send", async () => {
   assertEquals([res.status, repository.messages], [403, []]);
 });
 
+async function send(repository: Repository, name: string, content: string): Promise<unknown> {
+  const form = new FormData();
+  form.set("file", new File([content], name));
+  return (await ask(repository, "POST", "media", form))[1];
+}
+
+test("keeps the kind of an upload whose name has no letter for a URL", async () => {
+  assertEquals(await send(news(), "写真.png", "one"), { url: "/uploads/file-7692c3ad.png" });
+});
+
+test("commits an upload although another commit came first", async () => {
+  const repository = news();
+  repository.late = 1;
+
+  assertEquals(await send(repository, "a.png", "one"), { url: "/uploads/a-7692c3ad.png" });
+});
+
 test("keeps two uploads of one name apart, and builds no site for them", async () => {
   const repository = news();
-  const send = async (content: string): Promise<unknown> => {
-    const form = new FormData();
-    form.set("file", new File([content], "image.png"));
-    return (await ask(repository, "POST", "media", form))[1];
-  };
 
-  const sent = [await send("one"), await send("two")];
+  const sent = [await send(repository, "image.png", "one"), await send(repository, "image.png", "two")];
 
   assertEquals(sent, [{ url: "/uploads/image-7692c3ad.png" }, { url: "/uploads/image-3fc4ccfe.png" }]);
   assertEquals(repository.files.get("src/uploads/image-3fc4ccfe.png"), "two");

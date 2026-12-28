@@ -20,7 +20,7 @@ export class Site {
 
   static async open(repository: Repository): Promise<Site> {
     const config = (await repository.read([configPath])).files.get(configPath);
-    if (config === undefined) throw new RequestError(404, `the site has no ${configPath}`);
+    if (!config) throw new RequestError(404, `the site has no ${configPath}`);
     return new Site(repository, parseConfig(config));
   }
 
@@ -32,7 +32,7 @@ export class Site {
     const prefix = `${this.#folder(collection, main)}/`;
     return [...files].filter(([path]) => path.startsWith(prefix) && path.endsWith(".md")).map(([path, file]) => {
       const slug = path.slice(prefix.length, -".md".length);
-      const fields = readable(file);
+      const fields = file === null ? {} : readable(file);
       return {
         slug,
         summary: summarize(collection.summary, fields, slug),
@@ -44,7 +44,7 @@ export class Site {
 
   async get(name: string, slug: string): Promise<EntryResponse> {
     const paths = this.#paths(this.#collection(name), slug);
-    const { files } = await this.#repository.read([...paths.values()]);
+    const { files } = await this.#entry(paths);
     const locales: Record<string, Fields> = {};
     for (const [locale, path] of paths) {
       const file = files.get(path);
@@ -58,7 +58,7 @@ export class Site {
     const collection = this.#collection(name);
     const paths = this.#paths(collection, slug);
     if (create && !collection.create) throw new RequestError(403, `${name} takes no new entries`);
-    const { head, files } = await this.#repository.read([...paths.values()]);
+    const { head, files } = await this.#entry(paths);
     if (create && files.size > 0) throw new RequestError(409, `there is an entry ${slug} already`);
     const changes: Change[] = [];
     for (const [locale, fields] of Object.entries(locales)) {
@@ -81,17 +81,24 @@ export class Site {
 
   /** Adds an upload and returns where the site will have it. */
   async upload(filename: string, content: Uint8Array<ArrayBuffer>): Promise<string> {
-    const safe = filename.replace(/^.*[\\/]/, "").replace(/[^\w.-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
-    if (safe === "") throw new RequestError(400, "the file has no usable name");
+    const [, stem = "", extension = ""] = /([^\\/]*?)(\.\w+)?$/.exec(filename) ?? [];
+    const safe = stem.replace(/[^\w.-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "file"; // as of 写真.png
     // Of a name for its content: screenshots are all image.png.
     const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", content)).slice(0, 4)];
     const hash = digest.map((byte) => byte.toString(16).padStart(2, "0")).join("");
-    const dot = safe.lastIndexOf(".");
-    const name = dot < 0 ? `${safe}-${hash}` : `${safe.slice(0, dot)}-${hash}${safe.slice(dot)}`;
+    const name = `${safe}-${hash}${extension}`;
     const path = this.#mediaPath(name);
-    const { head } = await this.#repository.read([configPath]);
-    // The site needs the file only once an entry that uses it is published.
-    await this.#commit(head, `cms(media): upload ${name} [skip ci]`, [{ path, content }]);
+    for (let tries = 1;; tries++) {
+      const { head } = await this.#repository.read([configPath]);
+      try {
+        // The site needs the file only once an entry that uses it is published.
+        await this.#commit(head, `cms(media): upload ${name} [skip ci]`, [{ path, content }]);
+        break;
+      } catch (err) {
+        // Another commit at the same moment is no conflict for a new file.
+        if (!(err instanceof RequestError) || err.status !== 409 || tries === 3) throw err;
+      }
+    }
     return `/${join(this.schema.publicFolder, name)}`;
   }
 
@@ -104,6 +111,17 @@ export class Site {
   async #commit(head: string, message: string, changes: readonly Change[]): Promise<SaveResult> {
     if (changes.length === 0) return {};
     return { commit: (await this.#repository.commit(head, message, changes)).slice(0, 7), pushed: true };
+  }
+
+  /** The files of an entry. One that came in part would lose the rest when written back. */
+  async #entry(paths: ReadonlyMap<string, string>): Promise<{ readonly head: string; readonly files: ReadonlyMap<string, string> }> {
+    const { head, files } = await this.#repository.read([...paths.values()]);
+    const whole = new Map<string, string>();
+    for (const [path, file] of files) {
+      if (file === null) throw new RequestError(413, `${path} is too long to edit here`);
+      whole.set(path, file);
+    }
+    return { head, files: whole };
   }
 
   #collection(name: string): Collection {

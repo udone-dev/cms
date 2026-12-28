@@ -26,7 +26,8 @@ jobs:
           persist-credentials: false
       - run: curl -fsSL https://udone.dev/install.sh | env UDONE_VERSION=0.7.0 sh
       - run: ~/.udone/bin/udone build -base /app/ -out web/dist/app web
-      # wrangler bundles the Worker, and needs its one package beside it.
+      # wrangler bundles the Worker, and needs its one package beside it: yaml, of
+      # the exact version that is tested.
       - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: web
       - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3

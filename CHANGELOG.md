@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 - The editor can be a page that people sign in to, with nothing to install: a Cloudflare Worker that commits to GitHub. See [In the browser alone](./README.md#in-the-browser-alone).
+- Fixed: while the list of another collection loaded, Publish put the open entry into that collection.
+- Fixed: an upload named only in letters a URL does not have, as `写真.png`, lost its extension.
+- An entry or a collection that cannot be opened says why, and so does an upload whose entry was left meanwhile.
 
 ## [v0.4.0] - 2026-12-27
 

@@ -6,7 +6,8 @@ const api = "https://api.github.com";
 /** The text files at some paths of a branch, all as of one commit. */
 export interface Snapshot {
   readonly head: string;
-  readonly files: ReadonlyMap<string, string>;
+  /** By path; null is one too long for GitHub to give it whole. */
+  readonly files: ReadonlyMap<string, string | null>;
 }
 
 export interface Change {
@@ -60,12 +61,10 @@ export class GitHub implements Repository {
     );
     const repository = record(data.repository);
     if (!isRecord(repository.ref)) throw new Error(`${this.#options.repo} has no branch ${this.#options.branch}`);
-    const files = new Map<string, string>();
+    const files = new Map<string, string | null>();
     const add = (path: string, found: unknown): void => {
       if (!isRecord(found) || typeof found.text !== "string") return;
-      // Written back, a file that came in part would lose the rest.
-      if (found.isTruncated === true) throw new RequestError(413, `${path} is too long to edit here`);
-      files.set(path, found.text);
+      files.set(path, found.isTruncated === true ? null : found.text);
     };
     for (const [i, path] of paths.entries()) {
       const found = repository[`p${i}`];
@@ -177,7 +176,6 @@ function record(value: unknown): Record<string, unknown> {
 /** GitHub gives keys as PKCS #1, which Web Crypto does not read; PKCS #8 is that in an envelope. */
 function pkcs8(pem: string): Uint8Array<ArrayBuffer> {
   const der = Uint8Array.from(atob(pem.replace(/-----[^-]+-----|\s/g, "")), (c) => c.charCodeAt(0));
-  if (pem.includes("BEGIN PRIVATE KEY")) return der;
   const rsa = [0x02, 0x01, 0x00, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
   return tagged(0x30, Uint8Array.from([...rsa, ...tagged(0x04, der)]));
 }
@@ -192,7 +190,8 @@ function encode(text: string): Uint8Array<ArrayBuffer> {
 
 function base64(bytes: Uint8Array): string {
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+  // By pieces: a character at a time takes more memory than a Worker has for a photo.
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return btoa(binary);
 }
 

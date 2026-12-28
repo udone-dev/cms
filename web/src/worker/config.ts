@@ -10,9 +10,9 @@ const widgets: readonly FieldWidget[] = [
   "select", "boolean", "number", "object", "list",
 ];
 
-/** Reads a config.yml as internal/schema does for `udonecms serve`. */
+/** Reads of a config.yml what the editor and this Worker use, as internal/schema does for `udonecms serve`. */
 export function parseConfig(text: string): Schema {
-  const raw: unknown = parse(text);
+  const raw: unknown = parse(text, { merge: true });
   if (!isRecord(raw)) throw new Error(`${configPath}: not a mapping`);
   const i18n = isRecord(raw.i18n) ? raw.i18n : {};
   const locales = list(i18n.locales).map(String);
@@ -22,7 +22,7 @@ export function parseConfig(text: string): Schema {
   });
   const authorIds = authors.map((author) => author.id);
   return {
-    i18n: { structure: string(i18n.structure), locales, defaultLocale: string(i18n.default_locale) ?? locales[0] },
+    i18n: { locales, defaultLocale: string(i18n.default_locale) ?? locales[0] },
     siteUrl: string(raw.site_url),
     mediaFolder: string(raw.media_folder),
     publicFolder: string(raw.public_folder),
@@ -36,16 +36,13 @@ function toCollection(raw: Record<string, unknown>, authorIds: readonly string[]
   return {
     name,
     label: string(raw.label),
-    labelSingular: string(raw.label_singular),
     folder: required(raw, "folder", `collection ${name}`),
     i18n: raw.i18n === true,
     create: raw.create !== false,
     delete: raw.delete !== false,
-    slug: string(raw.slug),
     previewPath: string(raw.preview_path),
     draftPath: string(raw.draft_path),
     summary: string(raw.summary),
-    sortableFields: list(raw.sortable_fields).map(String),
     fields: toFields(raw.fields, authorIds),
   };
 }
@@ -62,12 +59,8 @@ function toFields(raw: unknown, authorIds: readonly string[]): Field[] {
       widget,
       required: field.required !== false,
       hint: string(field.hint),
-      default: field.default,
       i18n: typeof field.i18n === "boolean" ? (field.i18n ? "translate" : "none") : string(field.i18n),
-      format: string(field.format),
-      dateFormat: string(field.date_format),
       timeFormat: typeof field.time_format === "boolean" ? field.time_format : string(field.time_format),
-      pickerUtc: field.picker_utc === true,
       summary: string(field.summary),
       options: widget === "authors" ? authorIds : options(field.options),
       fields: toFields(field.fields, authorIds),

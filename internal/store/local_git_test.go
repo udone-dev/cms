@@ -328,6 +328,11 @@ func TestLocalGitStore_SaveMedia(t *testing.T) {
 			filename:    `..\..\my photo.png`,
 			wantURL:     "/uploads/my-photo-58e4709c.png",
 		},
+		"name without a letter for a URL keeps its kind": {
+			mediaFolder: "src/content/uploads",
+			filename:    "写真.png",
+			wantURL:     "/uploads/file-58e4709c.png",
+		},
 		"media folder unset": {
 			mediaFolder: "",
 			filename:    "logo.png",
