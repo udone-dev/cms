@@ -300,7 +300,7 @@ func (s *LocalGitStore) checkVersion(relPath, from, written string) error {
 
 // SaveEntry validates and writes locale documents, runs the build hook before
 // committing (rolling back files on build failure), and optionally commits and pushes to Git.
-// It writes over no version other than those in from, by locale; those not in it are not checked.
+// It writes over no version other than those in from, by locale; for one not in it, over none.
 func (s *LocalGitStore) SaveEntry(
 	ctx context.Context,
 	collectionName, slug string,
@@ -377,10 +377,8 @@ func (s *LocalGitStore) SaveEntry(
 		writes = append(writes, preparedWrite{relPath: relPath, content: formatted})
 		relPaths = append(relPaths, relPath)
 		versions[loc] = versionOf(formatted)
-		if version, ok := from[loc]; ok {
-			if err := s.checkVersion(relPath, version, versions[loc]); err != nil {
-				return nil, err
-			}
+		if err := s.checkVersion(relPath, from[loc], versions[loc]); err != nil {
+			return nil, err
 		}
 	}
 
