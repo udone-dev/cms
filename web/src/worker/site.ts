@@ -13,17 +13,20 @@ const slugPattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 /** The content of a site, as its config.yml describes it. */
 export class Site {
   readonly #repository: Repository;
+  readonly #writer: string;
   readonly schema: Schema;
 
-  private constructor(repository: Repository, schema: Schema) {
+  private constructor(repository: Repository, writer: string, schema: Schema) {
     this.#repository = repository;
+    this.#writer = writer;
     this.schema = schema;
   }
 
-  static async open(repository: Repository): Promise<Site> {
+  /** `writer` is the email address of whoever changes the site through this. */
+  static async open(repository: Repository, writer: string): Promise<Site> {
     const config = (await repository.read([configPath])).files.get(configPath);
     if (!config) throw new RequestError(404, `the site has no ${configPath}`);
-    return new Site(repository, parseConfig(config));
+    return new Site(repository, writer, parseConfig(config));
   }
 
   async list(name: string): Promise<EntrySummary[]> {
@@ -119,8 +122,10 @@ export class Site {
     return content;
   }
 
-  async #commit(head: string, message: string, changes: readonly Change[]): Promise<SaveResult> {
+  async #commit(head: string, headline: string, changes: readonly Change[]): Promise<SaveResult> {
     if (changes.length === 0) return {};
+    // The commit is the app's; this is how Git and GitHub name a person beside it.
+    const message = { headline, body: `Co-authored-by: ${this.#writer} <${this.#writer}>` };
     return { commit: (await this.#repository.commit(head, message, changes)).slice(0, 7), pushed: true };
   }
 

@@ -126,7 +126,7 @@ Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides 
 
 `udonecms serve` runs on the computer of whoever writes. The same editor can also be a page that people sign in to, with nothing to install and no GitHub account of theirs: a Cloudflare Worker, in [`web/src/worker`](./web/src/worker), reads the site's content from GitHub and commits what is published. It has no database: drafts stay in each browser, and [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) signs people in.
 
-It publishes by a commit to the branch, so the site needs a host or a workflow that builds it from there. It runs no `build` of `config.yml`. A commit of an upload ends in `[skip ci]`, as the site needs the file only once an entry with it is published.
+It publishes by a commit to the branch, so the site needs a host or a workflow that builds it from there. It runs no `build` of `config.yml`. A commit names whoever published as its co-author, by the email address they signed in with: in a public repository, anyone can read it. The one of an upload ends its headline in `[skip ci]`, as the site needs the file only once an entry with it is published.
 
 To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.jsonc), and:
 

@@ -33,13 +33,14 @@ export default {
         branch: env.BRANCH,
       }),
     };
-    if (!(await kept.access.allows(request))) return Response.json({ error: "sign in again" }, { status: 401 });
-    return answer(request, env.REPO, kept.repository);
+    const writer = await kept.access.who(request);
+    if (writer === null) return Response.json({ error: "sign in again" }, { status: 401 });
+    return answer(request, env.REPO, kept.repository, writer);
   },
 };
 
-/** Answers what the editor asks, as internal/server does for `udonecms serve`. */
-export async function answer(request: Request, siteId: string, repository: Repository): Promise<Response> {
+/** Answers what the editor asks, as internal/server does for `udonecms serve`. `writer` is an email address. */
+export async function answer(request: Request, siteId: string, repository: Repository, writer: string): Promise<Response> {
   try {
     // A form of another website cannot set this header.
     if (request.method !== "GET" && request.headers.get("X-Requested-With") !== "udone-cms") {
@@ -56,14 +57,14 @@ export async function answer(request: Request, siteId: string, repository: Repos
       case "GET auth": // by Access, before the editor
         return Response.json({ authEnabled: false });
       case "GET schema":
-        return Response.json((await Site.open(repository)).schema);
+        return Response.json((await Site.open(repository, writer)).schema);
       case "GET media":
-        return upload(name, await (await Site.open(repository)).media(name));
+        return upload(name, await (await Site.open(repository, writer)).media(name));
       case "POST media":
-        return Response.json({ url: await saveUpload(request, await Site.open(repository)) }, { status: 201 });
+        return Response.json({ url: await saveUpload(request, await Site.open(repository, writer)) }, { status: 201 });
     }
     if (area !== "collections" || entries !== "entries") throw new RequestError(404, "not found");
-    const site = await Site.open(repository);
+    const site = await Site.open(repository, writer);
     switch (`${request.method} ${slug === "" ? "all" : action ?? "one"}`) {
       case "GET all":
         return Response.json(await site.list(name));

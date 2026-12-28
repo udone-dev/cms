@@ -1,7 +1,7 @@
 import { test } from "udone:test";
 import { assertEquals } from "../test_assert.ts";
 import { RequestError } from "./errors.ts";
-import type { Change, Repository, Snapshot } from "./github.ts";
+import type { Change, Message, Repository, Snapshot } from "./github.ts";
 import { answer } from "./index.ts";
 
 const config = `
@@ -20,6 +20,7 @@ collections:
 class FakeRepository implements Repository {
   readonly files: Map<string, string | null>;
   readonly messages: string[] = [];
+  readonly bodies: string[] = [];
   /** How many commits fail because another came first. */
   late = 0;
 
@@ -39,13 +40,14 @@ class FakeRepository implements Repository {
     return Promise.resolve(typeof file !== "string" ? null : new TextEncoder().encode(file).buffer);
   }
 
-  commit(_head: string, message: string, changes: readonly Change[]): Promise<string> {
+  commit(_head: string, message: Message, changes: readonly Change[]): Promise<string> {
     if (this.late-- > 0) return Promise.reject(new RequestError(409, "changed"));
     for (const { path, content } of changes) {
       if (content) this.files.set(path, new TextDecoder().decode(content));
       else this.files.delete(path);
     }
-    this.messages.push(message);
+    this.messages.push(message.headline);
+    this.bodies.push(message.body);
     return Promise.resolve("0123456789abcdef");
   }
 }
@@ -67,6 +69,7 @@ async function ask(repository: Repository, method: string, path: string, body?: 
     }),
     "site",
     repository,
+    "a@example.com",
   );
   return [res.status, await res.json()];
 }
@@ -120,6 +123,7 @@ test("publishes one language as one commit, and leaves the other", async () => {
   assertEquals(repository.files.get("src/news/ja/new.md"), file("題", "2026-03-01"));
   assertEquals(repository.files.get("src/news/en/new.md"), file("New", "2026-02-01"));
   assertEquals(repository.messages, ["cms(news): update new"]);
+  assertEquals(repository.bodies, ["Co-authored-by: a@example.com <a@example.com>"]);
 });
 
 test("makes no commit when nothing changed", async () => {
@@ -178,6 +182,7 @@ test("refuses a change that a form of another website could send", async () => {
     new Request("https://cms.example/app/api/collections/news/entries/new", { method: "DELETE" }),
     "site",
     repository,
+    "a@example.com",
   );
 
   assertEquals([res.status, repository.messages], [403, []]);
