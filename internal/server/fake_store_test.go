@@ -41,7 +41,7 @@ func (f *fakeStore) GetEntry(_ context.Context, _, _ string) (*store.Entry, erro
 	return f.entry, nil
 }
 
-func (f *fakeStore) SaveEntry(_ context.Context, col, slug string, locales map[string]map[string]any, _ bool) (*store.SaveResult, error) {
+func (f *fakeStore) SaveEntry(_ context.Context, col, slug string, locales map[string]map[string]any, _ map[string]string, _ bool) (*store.SaveResult, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

@@ -82,6 +82,8 @@ export interface EntryResponse {
   readonly collection: string;
   readonly slug: string;
   readonly locales: Record<string, Record<string, unknown>>;
+  /** Tells, by locale, whether a file is still the one that was read. */
+  readonly versions: Readonly<Record<string, string>>;
 }
 
 export interface BuildResult {
@@ -96,6 +98,8 @@ export interface SaveResult {
   readonly pushed?: boolean;
   readonly pushError?: string;
   readonly build?: BuildResult;
+  /** Those of the files written, by locale. */
+  readonly versions?: Readonly<Record<string, string>>;
 }
 
 export interface PreviewResponse {

@@ -6,7 +6,7 @@
     <meta name="robots" content="noindex" />
     <title>Udone CMS</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="stylesheet" href="/src/app.5bbd371d.css" />
+    <link rel="stylesheet" href="/src/app.47b2c002.css" />
     <script type="importmap">{"imports":{"dompurify":"/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs","marked":"/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js"}}</script><link rel="modulepreload" href="/udone/npm/04ebb3f4/dompurify/3.5.2/dist/purify.es.mjs" integrity="sha256-ceovq7Et1hQisyyWFW4nfgtmwbs4XLAqpMdXzXv0I6g="><link rel="modulepreload" href="/udone/npm/04ebb3f4/marked/18.4.2/lib/marked.esm.js" integrity="sha256-+BPfwbThDgYzYO17+n3NYtx79m+eNeyQZbt3YBZ/dvM=">
   </head>
   <body>
@@ -110,8 +110,13 @@
               </div>
             </details>
           </div>
+          <div id="newer-notice" class="status-banner warn" role="status" hidden>
+            <span class="status-content">Someone published this entry after your draft was begun. Publishing yours would take the place of theirs.</span>
+            <button id="take-newer-btn" class="btn-ghost" type="button">Discard my draft</button>
+            <button id="keep-mine-btn" class="btn-ghost" type="button">Keep mine</button>
+          </div>
+          <div id="status-banner" class="status-banner" role="status" hidden></div>
         </header>
-        <div id="status-banner" class="status-banner" hidden></div>
         <section class="entry-card">
           <div class="title-row">
             <h1 id="entry-title">Loading…</h1>
@@ -130,6 +135,6 @@
         <iframe class="live-frame" title="The page as it will be"></iframe>
       </aside>
     </div>
-    <script type="module" src="/src/main.6dae34eb.js"></script>
+    <script type="module" src="/src/main.82b6ce9f.js"></script>
   </body>
 </html>

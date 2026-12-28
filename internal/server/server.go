@@ -36,7 +36,7 @@ const (
 type contentStore interface {
 	ListEntries(ctx context.Context, collectionName string) ([]store.EntrySummary, error)
 	GetEntry(ctx context.Context, collectionName, slug string) (*store.Entry, error)
-	SaveEntry(ctx context.Context, collectionName, slug string, locales map[string]map[string]any, create bool) (*store.SaveResult, error)
+	SaveEntry(ctx context.Context, collectionName, slug string, locales map[string]map[string]any, from map[string]string, create bool) (*store.SaveResult, error)
 	DeleteEntry(ctx context.Context, collectionName, slug string) (*store.SaveResult, error)
 	SaveMedia(ctx context.Context, filename string, data []byte) (string, error)
 	GetMedia(ctx context.Context, name string) ([]byte, error)
@@ -617,6 +617,8 @@ func (h *handler) handleGetEntry(w http.ResponseWriter, r *http.Request) {
 type savePayload struct {
 	Slug    string                    `json:"slug"`
 	Locales map[string]map[string]any `json:"locales"`
+	// From has the versions that Locales were written from.
+	From map[string]string `json:"from"`
 }
 
 func (h *handler) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
@@ -626,7 +628,7 @@ func (h *handler) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
 		return
 	}
-	res, err := h.store.SaveEntry(r.Context(), col, strings.TrimSpace(payload.Slug), payload.Locales, true)
+	res, err := h.store.SaveEntry(r.Context(), col, strings.TrimSpace(payload.Slug), payload.Locales, nil, true)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -642,7 +644,7 @@ func (h *handler) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
 		return
 	}
-	res, err := h.store.SaveEntry(r.Context(), col, slug, payload.Locales, false)
+	res, err := h.store.SaveEntry(r.Context(), col, slug, payload.Locales, payload.From, false)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -661,23 +663,23 @@ func (h *handler) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, res)
 }
 
-func (h *handler) decodeLocales(w http.ResponseWriter, r *http.Request) (map[string]map[string]any, bool) {
+func (h *handler) decodeEntry(w http.ResponseWriter, r *http.Request) (savePayload, bool) {
 	var payload savePayload
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
-		return nil, false
+		return savePayload{}, false
 	}
-	return payload.Locales, true
+	return payload, true
 }
 
 func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
 	col := r.PathValue("collection")
 	slug := r.PathValue("slug")
-	locales, ok := h.decodeLocales(w, r)
+	payload, ok := h.decodeEntry(w, r)
 	if !ok {
 		return
 	}
-	build, err := h.store.PreviewDraft(r.Context(), col, slug, locales)
+	build, err := h.store.PreviewDraft(r.Context(), col, slug, payload.Locales)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -695,11 +697,11 @@ func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
 	col := r.PathValue("collection")
 	slug := r.PathValue("slug")
-	locales, ok := h.decodeLocales(w, r)
+	payload, ok := h.decodeEntry(w, r)
 	if !ok {
 		return
 	}
-	res, err := h.store.SaveEntry(r.Context(), col, slug, locales, false)
+	res, err := h.store.SaveEntry(r.Context(), col, slug, payload.Locales, payload.From, false)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -762,7 +764,7 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotFound):
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
-	case errors.Is(err, store.ErrExists):
+	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrChanged):
 		h.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	case errors.Is(err, store.ErrNotAllowed):
 		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})

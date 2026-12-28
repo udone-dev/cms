@@ -2,6 +2,7 @@ import { Drafts, type Locales, without } from "./drafts.ts";
 import { type Draft, LivePage } from "./live.ts";
 import {
   ApiClient,
+  ApiError,
   authorIds,
   authorName,
   base64urlToBytes,
@@ -64,6 +65,8 @@ interface AppState {
   activeLocale: string;
   /** The open entry as it is on the site. */
   published: Locales;
+  /** Which version of each of its files that is. */
+  versions: Readonly<Record<string, string>>;
   compareLocale: string | null;
   /** Those on the site; the list has the new ones too. */
   entries: readonly EntrySummary[];
@@ -88,6 +91,7 @@ const state: AppState = {
   locales: [],
   activeLocale: "default",
   published: {},
+  versions: {},
   compareLocale: null,
   entries: [],
   searchQuery: "",
@@ -147,6 +151,9 @@ const els = {
   moreMenu: requireElement<HTMLDetailsElement>("more-menu"),
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
+  newerNotice: requireElement<HTMLDivElement>("newer-notice"),
+  takeNewerBtn: requireElement<HTMLButtonElement>("take-newer-btn"),
+  keepMineBtn: requireElement<HTMLButtonElement>("keep-mine-btn"),
   livePane: requireElement<HTMLElement>("live-pane"),
   liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
@@ -224,7 +231,12 @@ function edited(): void {
   // The others too, if they are written at all: they share fields with this one.
   const written = state.locales.filter((loc) => loc === activeLocale || loc in state.published || loc in before);
   const changed = written.filter((loc) => JSON.stringify(state.data[loc]) !== JSON.stringify(state.published[loc]));
-  keep(Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])));
+  const begun = draftFrom();
+  keep(
+    Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])),
+    // One without a version was kept before they were noted: it counts as begun from an older one.
+    { ...Object.fromEntries(changed.filter((loc) => !(loc in before)).map((loc) => [loc, version(loc)])), ...begun },
+  );
   if (changed.join() !== Object.keys(before).join()) {
     updateBadgesAndActions();
     renderLocaleTabs();
@@ -235,11 +247,11 @@ function edited(): void {
   livePage.follow();
 }
 
-/** Has the open entry's draft be these locales; none removes it. */
-function keep(locales: Locales): void {
+/** Has the open entry's draft be these locales, begun from these versions; none removes it. */
+function keep(locales: Locales, from: Readonly<Record<string, string>>): void {
   if (state.collection === null || state.slug === null) return;
   try {
-    drafts.set(state.collection.name, state.slug, locales);
+    drafts.set(state.collection.name, state.slug, locales, from);
   } catch (err) {
     showStatus(`This browser could not keep what you wrote: ${errorMessage(err)}`, "err");
   }
@@ -247,6 +259,20 @@ function keep(locales: Locales): void {
 
 function draftOfEntry(): Locales {
   return state.collection === null || state.slug === null ? {} : drafts.get(state.collection.name, state.slug);
+}
+
+function draftFrom(): Readonly<Record<string, string>> {
+  return state.collection === null || state.slug === null ? {} : drafts.from(state.collection.name, state.slug);
+}
+
+/** The version of the open entry that is on the site; "" if it is not. */
+function version(locale: string): string {
+  return state.versions[locale] ?? "";
+}
+
+/** Whether the draft in a locale was begun from another version than is on the site now. */
+function outdated(locale: string): boolean {
+  return locale in draftOfEntry() && (draftFrom()[locale] ?? "") !== version(locale);
 }
 
 /** The uploads that the entries opened so far have, by URL; null while one is fetched, or if there is none. */
@@ -688,18 +714,34 @@ async function selectEntry(slug: string): Promise<void> {
 
   const opening = ++openings;
   const isNew = !state.entries.some((entry) => entry.slug === slug);
-  const published = isNew ? {} : (await api.requestJSON<EntryResponse>(
-    `api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
-  )).locales;
+  const { locales, versions } = isNew ? { locales: {}, versions: {} } : await fetchEntry(col, slug);
   if (opening !== openings || state.collection !== col) return; // another was chosen meanwhile
-  openEntry(slug, isNew, published);
+  openEntry(slug, isNew, locales, versions);
+}
+
+function fetchEntry(col: Collection, slug: string): Promise<EntryResponse> {
+  return api.requestJSON<EntryResponse>(
+    `api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
+  );
+}
+
+/** Opens the entry again if it was published elsewhere since it was opened. */
+async function lookForNewer(): Promise<void> {
+  const { collection, slug, isNew, versions } = state;
+  if (collection === null || slug === null || isNew) return;
+  const opening = openings;
+  const found = await fetchEntry(collection, slug);
+  if (opening !== openings || versions !== state.versions) return; // it was left, or published here
+  if (state.locales.every((loc) => (found.versions[loc] ?? "") === version(loc))) return;
+  openEntry(slug, false, found.locales, found.versions);
 }
 
 /** Opens an entry as it is on the site, with what is written since. */
-function openEntry(slug: string, isNew: boolean, published: Locales): void {
+function openEntry(slug: string, isNew: boolean, published: Locales, versions: Readonly<Record<string, string>>): void {
   state.slug = slug;
   state.isNew = isNew;
   state.published = isNew ? {} : structuredClone(published);
+  state.versions = versions;
   state.data = structuredClone({ ...published, ...draftOfEntry() });
   // One that is not written yet has what they share.
   const [source] = Object.keys(state.data);
@@ -735,6 +777,7 @@ function startNewEntry(): void {
     generateDefaultSlug(new Date(), randomSlugSuffix()),
     true,
     Object.fromEntries(state.locales.map((loc) => [loc, structuredClone(doc)])),
+    {},
   );
   const firstInput = els.form.querySelector('input[type="text"], textarea');
   if (firstInput instanceof HTMLElement) {
@@ -902,6 +945,7 @@ function updateBadgesAndActions(): void {
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
   renderLive();
   els.discardDraftBtn.hidden = !activeIsDraft;
+  els.newerNotice.hidden = !outdated(state.activeLocale);
   els.moreMenu.hidden = els.discardDraftBtn.hidden && els.deleteEntryBtn.hidden;
   els.moreMenu.open = false;
   els.saveBtn.textContent = state.locales.length > 1
@@ -970,9 +1014,9 @@ function renderEntryMeta(col: Collection, slug: string): void {
           if (next !== state.slug && next !== "") showStatus(`There is an entry ${next} already.`, "err");
         } else {
           const written = draftOfEntry();
-          keep({});
+          keep({}, {});
           state.slug = next;
-          keep(written);
+          keep(written, {});
           renderEntries();
           livePage.follow();
         }
@@ -2036,7 +2080,7 @@ async function discardDraft(): Promise<void> {
   const { collection, slug, activeLocale } = state;
   if (collection === null || slug === null) return;
   const rest = without(draftOfEntry(), activeLocale);
-  keep(rest);
+  keep(rest, draftFrom());
   if (state.isNew && Object.keys(rest).length === 0) await selectCollection(collection.name);
   else await selectEntry(slug);
   showStatus(`Draft discarded (${activeLocale.toUpperCase()}).`, "ok");
@@ -2119,7 +2163,10 @@ async function publishCurrent(): Promise<void> {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ locales: payloadLocales }),
+          body: JSON.stringify({
+            locales: payloadLocales,
+            from: { [locale]: locale in draftOfEntry() ? draftFrom()[locale] ?? "" : version(locale) },
+          }),
         },
       );
 
@@ -2137,15 +2184,18 @@ async function publishCurrent(): Promise<void> {
     failure = "Published, but the editor is not up to date; load it again";
     // What was written since it was sent stays a draft.
     const written = drafts.get(collection.name, slug);
-    if (JSON.stringify(written[locale]) === JSON.stringify(payloadLocales[locale])) {
-      drafts.set(collection.name, slug, without(written, locale));
-    }
+    const same = JSON.stringify(written[locale]) === JSON.stringify(payloadLocales[locale]);
+    drafts.set(collection.name, slug, same ? without(written, locale) : written, {
+      ...drafts.from(collection.name, slug),
+      ...res.versions,
+    });
     if (state.collection !== collection || state.slug !== slug) {
       if (state.collection === collection) await loadEntries();
       return;
     }
     state.isNew = false;
     state.published = { ...state.published, ...payloadLocales };
+    state.versions = { ...state.versions, ...res.versions };
     updateBadgesAndActions();
     renderLocaleTabs();
     renderEntryMeta(collection, slug);
@@ -2159,9 +2209,21 @@ async function publishCurrent(): Promise<void> {
     showStatus(parts.join(" · "), "ok");
     await loadEntries();
   } catch (err) {
+    if (err instanceof ApiError && err.status === 409) await reopen();
     showStatus(`${failure}: ${errorMessage(err)}`, "err");
   } finally {
     els.saveBtn.disabled = false;
+  }
+}
+
+/** Shows what someone else published of the open entry, or that the site has one of its name now. */
+async function reopen(): Promise<void> {
+  const { slug } = state;
+  try {
+    await loadEntries();
+    if (slug !== null && state.slug === slug) await selectEntry(slug);
+  } catch {
+    // reason: that it was not published is said in any case.
   }
 }
 
@@ -2184,7 +2246,7 @@ async function deleteCurrentEntry(): Promise<void> {
       );
       return;
     }
-    drafts.set(colName, state.slug, {});
+    drafts.set(colName, state.slug, {}, {});
     await selectCollection(colName);
     showStatus("Entry deleted.", "ok");
   } catch (err) {
@@ -2244,6 +2306,19 @@ els.previewDraftBtn.addEventListener("click", () => {
 els.discardDraftBtn.addEventListener("click", () => {
   els.moreMenu.open = false;
   void discardDraft();
+});
+els.takeNewerBtn.addEventListener("click", () => {
+  void discardDraft();
+});
+els.keepMineBtn.addEventListener("click", () => {
+  keep(draftOfEntry(), { ...draftFrom(), [state.activeLocale]: version(state.activeLocale) });
+  updateBadgesAndActions();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  lookForNewer().catch(() => {
+    // reason: nobody asked; publishing looks again, and says so.
+  });
 });
 document.addEventListener("click", (e) => {
   if (els.moreMenu.open && e.target instanceof Node && !els.moreMenu.contains(e.target)) {

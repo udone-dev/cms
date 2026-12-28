@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,7 @@ var (
 	ErrNotAllowed  = errors.New("store: operation not allowed")
 	ErrInvalidSlug = errors.New("store: invalid slug")
 	ErrExists      = errors.New("store: there is an entry of this name already")
+	ErrChanged     = errors.New("store: the entry was published by someone else meanwhile")
 )
 
 var (
@@ -53,6 +55,8 @@ type Entry struct {
 	Collection string                    `json:"collection"`
 	Slug       string                    `json:"slug"`
 	Locales    map[string]map[string]any `json:"locales"`
+	// Versions tells, by locale, whether a file is still the one that was read.
+	Versions map[string]string `json:"versions,omitempty"`
 }
 
 // BuildResult records the outcome of the optional post-save build command.
@@ -70,6 +74,8 @@ type SaveResult struct {
 	Pushed    bool        `json:"pushed,omitempty"`
 	PushError string      `json:"pushError,omitempty"`
 	Build     BuildResult `json:"build"`
+	// Versions are those of the files written, by locale.
+	Versions map[string]string `json:"versions,omitempty"`
 }
 
 // Options configures a LocalGitStore instance.
@@ -242,6 +248,7 @@ func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug strin
 	defer s.mu.Unlock()
 
 	result := make(map[string]map[string]any)
+	versions := make(map[string]string)
 	for _, loc := range s.collectionLocales(col) {
 		relPath := s.entryRelPath(col, loc, slug)
 		raw, err := s.root.ReadFile(relPath)
@@ -251,6 +258,7 @@ func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug strin
 			}
 			return nil, fmt.Errorf("read entry %q: %w", relPath, err)
 		}
+		versions[loc] = versionOf(raw)
 		fields, body, err := ParseDocument(raw)
 		if err != nil {
 			return nil, fmt.Errorf("parse entry %q: %w", relPath, err)
@@ -265,15 +273,41 @@ func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug strin
 		Collection: collectionName,
 		Slug:       slug,
 		Locales:    result,
+		Versions:   versions,
 	}, nil
+}
+
+func versionOf(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:8])
+}
+
+// checkVersions returns ErrChanged if a file is not of the version in from, by
+// locale, where "" is that there is no file. Locales not in from are not checked.
+func (s *LocalGitStore) checkVersions(col *schema.Collection, slug string, from map[string]string) error {
+	for loc, version := range from {
+		current := ""
+		raw, err := s.root.ReadFile(s.entryRelPath(col, loc, slug))
+		if err == nil {
+			current = versionOf(raw)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("read entry %s (%s): %w", slug, loc, err)
+		}
+		if current != version {
+			return fmt.Errorf("%w: %s (%s)", ErrChanged, slug, loc)
+		}
+	}
+	return nil
 }
 
 // SaveEntry validates and writes locale documents, runs the build hook before
 // committing (rolling back files on build failure), and optionally commits and pushes to Git.
+// It writes nothing over a version other than those in from: see checkVersions.
 func (s *LocalGitStore) SaveEntry(
 	ctx context.Context,
 	collectionName, slug string,
 	locales map[string]map[string]any,
+	from map[string]string,
 	create bool,
 ) (*SaveResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -322,6 +356,9 @@ func (s *LocalGitStore) SaveEntry(
 		return nil, err
 	}
 	sortedLocales := slices.Sorted(maps.Keys(locales))
+	if err := s.checkVersions(col, slug, from); err != nil {
+		return nil, err
+	}
 
 	// Validate and format every locale before touching disk.
 	type preparedWrite struct {
@@ -330,6 +367,7 @@ func (s *LocalGitStore) SaveEntry(
 	}
 	writes := make([]preparedWrite, 0, len(sortedLocales))
 	relPaths := make([]string, 0, len(sortedLocales))
+	versions := make(map[string]string, len(sortedLocales))
 	for _, loc := range sortedLocales {
 		data := locales[loc]
 		if err := schema.ValidateEntry(col, data); err != nil {
@@ -343,6 +381,7 @@ func (s *LocalGitStore) SaveEntry(
 		relPath := s.entryRelPath(col, loc, slug)
 		writes = append(writes, preparedWrite{relPath: relPath, content: formatted})
 		relPaths = append(relPaths, relPath)
+		versions[loc] = versionOf(formatted)
 	}
 
 	snaps, err := s.snapshotFiles(relPaths)
@@ -405,6 +444,7 @@ func (s *LocalGitStore) SaveEntry(
 		Pushed:    pushed,
 		PushError: pushErrMsg,
 		Build:     build,
+		Versions:  versions,
 	}, nil
 }
 

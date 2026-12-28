@@ -5,6 +5,8 @@ import { RequestError } from "./errors.ts";
 import type { Change, Repository } from "./github.ts";
 
 type Locales = Readonly<Record<string, Fields>>;
+/** By language, which version of a file was read; "" is that there was none. */
+export type Versions = Readonly<Record<string, string>>;
 
 const slugPattern = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
@@ -46,29 +48,40 @@ export class Site {
     const paths = this.#paths(this.#collection(name), slug);
     const { files } = await this.#entry(paths);
     const locales: Record<string, Fields> = {};
+    const versions: Record<string, string> = {};
     for (const [locale, path] of paths) {
       const file = files.get(path);
-      if (file !== undefined) locales[locale] = parseDocument(file);
+      if (file === undefined) continue;
+      locales[locale] = parseDocument(file);
+      versions[locale] = await versionOf(file);
     }
     if (files.size === 0) throw new RequestError(404, `there is no entry ${slug}`);
-    return { collection: name, slug, locales };
+    return { collection: name, slug, locales, versions };
   }
 
-  async save(name: string, slug: string, locales: Locales, create: boolean): Promise<SaveResult> {
+  /** Writes over no version other than those in `from`; languages not in it are not checked. */
+  async save(name: string, slug: string, locales: Locales, from: Versions, create: boolean): Promise<SaveResult> {
     const collection = this.#collection(name);
     const paths = this.#paths(collection, slug);
     if (create && !collection.create) throw new RequestError(403, `${name} takes no new entries`);
     const { head, files } = await this.#entry(paths);
     if (create && files.size > 0) throw new RequestError(409, `there is an entry ${slug} already`);
     const changes: Change[] = [];
+    const versions: Record<string, string> = {};
     for (const [locale, fields] of Object.entries(locales)) {
       const path = paths.get(locale);
       if (path === undefined) throw new RequestError(400, `${name} has no language ${locale}`);
+      const current = files.get(path);
+      const known = from[locale];
+      if (known !== undefined && known !== (current === undefined ? "" : await versionOf(current))) {
+        throw new RequestError(409, "someone else published this entry meanwhile");
+      }
       validate(collection, fields);
       const file = formatDocument(fields, collection.fields);
-      if (file !== files.get(path)) changes.push({ path, content: new TextEncoder().encode(file) });
+      versions[locale] = await versionOf(file);
+      if (file !== current) changes.push({ path, content: new TextEncoder().encode(file) });
     }
-    return this.#commit(head, `cms(${name}): update ${slug}`, changes);
+    return { ...await this.#commit(head, `cms(${name}): update ${slug}`, changes), versions };
   }
 
   async delete(name: string, slug: string): Promise<SaveResult> {
@@ -84,9 +97,7 @@ export class Site {
     const [, stem = "", extension = ""] = /([^\\/]*?)(\.\w+)?$/.exec(filename) ?? [];
     const safe = stem.replace(/[^\w.-]+/g, "-").replace(/^[-.]+|[-.]+$/g, "") || "file"; // as of 写真.png
     // Of a name for its content: screenshots are all image.png.
-    const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", content)).slice(0, 4)];
-    const hash = digest.map((byte) => byte.toString(16).padStart(2, "0")).join("");
-    const name = `${safe}-${hash}${extension}`;
+    const name = `${safe}-${await digest(content, 4)}${extension}`;
     const path = this.#mediaPath(name);
     for (let tries = 1;; tries++) {
       const { head } = await this.#repository.read([configPath]);
@@ -155,6 +166,15 @@ export class Site {
     if (this.schema.mediaFolder === undefined) throw new RequestError(403, "the site has no media_folder");
     return join(this.schema.mediaFolder, name);
   }
+}
+
+function versionOf(file: string): Promise<string> {
+  return digest(new TextEncoder().encode(file), 8);
+}
+
+async function digest(content: Uint8Array<ArrayBuffer>, length: number): Promise<string> {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", content)).slice(0, length);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function join(...parts: readonly (string | undefined)[]): string {
