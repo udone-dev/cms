@@ -164,6 +164,8 @@ func TestLocalGitStore_SaveEntry(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, s.Close()) }()
+	opened, err := s.GetEntry(ctx, "company", "index")
+	require.NoError(t, err)
 
 	tests := map[string]struct {
 		collection string
@@ -208,7 +210,7 @@ func TestLocalGitStore_SaveEntry(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			res, err := s.SaveEntry(ctx, tt.collection, tt.slug, tt.locales, nil, tt.create)
+			res, err := s.SaveEntry(ctx, tt.collection, tt.slug, tt.locales, opened.Versions, tt.create)
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
 				return
@@ -384,9 +386,11 @@ func TestLocalGitStore_SaveEntry_BuildFailureSkipsCommitAndRestoresFiles(t *test
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, s.Close()) }()
 
+	opened, err := s.GetEntry(ctx, "company", "index")
+	require.NoError(t, err)
 	res, err := s.SaveEntry(ctx, "company", "index", map[string]map[string]any{
 		"ja": {"title": "Broken Update", "body": "Should roll back."},
-	}, nil, false)
+	}, opened.Versions, false)
 	require.NoError(t, err)
 	assert.True(t, res.Build.Ran)
 	assert.False(t, res.Build.OK)
@@ -444,6 +448,7 @@ func TestLocalGitStore_SaveEntry_From(t *testing.T) {
 	for name, from := range map[string]map[string]string{
 		"begun before theirs":           opened.Versions,
 		"begun when there was no entry": {"default": ""},
+		"of no version":                 nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := save("Mine", from)

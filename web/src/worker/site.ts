@@ -62,7 +62,7 @@ export class Site {
     return { collection: name, slug, locales, versions };
   }
 
-  /** Writes over no version other than those in `from`; languages not in it are not checked. */
+  /** Writes over no version other than those in `from`; for a language not in it, over none. */
   async save(name: string, slug: string, locales: Locales, from: Versions, create: boolean): Promise<SaveResult> {
     const collection = this.#collection(name);
     const paths = this.#paths(collection, slug);
@@ -79,8 +79,7 @@ export class Site {
       versions[locale] = await versionOf(file);
       const current = files.get(path);
       if (file === current) continue; // as when the answer to a publish was lost, and it is sent again
-      const known = from[locale];
-      if (known !== undefined && known !== (current === undefined ? "" : await versionOf(current))) {
+      if ((from[locale] ?? "") !== (current === undefined ? "" : await versionOf(current))) {
         throw new RequestError(409, "someone else published this entry meanwhile");
       }
       changes.push({ path, content: new TextEncoder().encode(file) });
