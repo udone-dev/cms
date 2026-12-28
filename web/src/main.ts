@@ -234,14 +234,11 @@ function edited(): void {
   // The others too, if they are written at all: they share fields with this one.
   const written = state.locales.filter((loc) => loc === activeLocale || loc in state.published || loc in before);
   const changed = written.filter((loc) => JSON.stringify(state.data[loc]) !== JSON.stringify(state.published[loc]));
-  const begun = draftFrom();
+  const from: Record<string, string> = { ...draftFrom() };
+  // What is shared from an outdated draft is outdated too.
   const old = outdated(activeLocale);
-  keep(
-    Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])),
-    // One without a version was kept before they were noted: it counts as begun from an older one.
-    // So does one that shares fields with such a draft.
-    { ...Object.fromEntries(changed.filter((loc) => !(loc in before)).map((loc) => [loc, old ? "" : version(loc)])), ...begun },
-  );
+  for (const loc of changed) if (!(loc in before)) from[loc] = old ? "" : version(loc);
+  keep(Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])), from);
   if (changed.join() !== Object.keys(before).join()) {
     updateBadgesAndActions();
     renderLocaleTabs();
@@ -280,9 +277,14 @@ function version(locale: string): string {
   return state.versions[locale] ?? "";
 }
 
-/** Whether the draft in a locale was begun from another version than is on the site now. */
+/** The version that what is shown in a locale was written from. A draft of 0.4.0 has none noted. */
+function writtenFrom(locale: string): string {
+  return locale in draftOfEntry() ? draftFrom()[locale] ?? "" : version(locale);
+}
+
+/** Whether someone published over the version that the draft in a locale was begun from. */
 function outdated(locale: string): boolean {
-  return locale in draftOfEntry() && (draftFrom()[locale] ?? "") !== version(locale);
+  return writtenFrom(locale) !== version(locale);
 }
 
 /** The uploads that the entries opened so far have, by URL; null while one is fetched, or if there is none. */
@@ -2204,7 +2206,7 @@ async function publishCurrent(): Promise<void> {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             locales: payloadLocales,
-            from: { [locale]: locale in draftOfEntry() ? draftFrom()[locale] ?? "" : version(locale) },
+            from: { [locale]: writtenFrom(locale) },
           }),
         },
       );

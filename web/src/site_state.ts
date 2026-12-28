@@ -50,10 +50,9 @@ export class SiteStatus {
   }
 
   #show(found: SiteState | null): void {
-    const followed = this.#updating;
     this.#updating = found?.state === "updating";
     // That all is well is said to those who waited for it.
-    this.#element.hidden = found === null || (found.state === "updated" && !followed && this.#element.hidden);
+    this.#element.hidden = found === null || (found.state === "updated" && this.#element.hidden);
     if (found === null) return;
     this.#element.className = `site-status ${found.state}`;
     this.#element.replaceChildren(texts[found.state]);
