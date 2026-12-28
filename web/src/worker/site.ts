@@ -74,15 +74,16 @@ export class Site {
     for (const [locale, fields] of Object.entries(locales)) {
       const path = paths.get(locale);
       if (path === undefined) throw new RequestError(400, `${name} has no language ${locale}`);
+      validate(collection, fields);
+      const file = formatDocument(fields, collection.fields);
+      versions[locale] = await versionOf(file);
       const current = files.get(path);
+      if (file === current) continue; // as when the answer to a publish was lost, and it is sent again
       const known = from[locale];
       if (known !== undefined && known !== (current === undefined ? "" : await versionOf(current))) {
         throw new RequestError(409, "someone else published this entry meanwhile");
       }
-      validate(collection, fields);
-      const file = formatDocument(fields, collection.fields);
-      versions[locale] = await versionOf(file);
-      if (file !== current) changes.push({ path, content: new TextEncoder().encode(file) });
+      changes.push({ path, content: new TextEncoder().encode(file) });
     }
     return { ...await this.#commit(head, `cms(${name}): update ${slug}`, changes), versions };
   }

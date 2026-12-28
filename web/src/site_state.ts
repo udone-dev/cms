@@ -1,6 +1,8 @@
 import type { SiteState } from "./types.ts";
 
 const pollMs = 5_000;
+/** As when the sign-in has ended. */
+const failuresToGiveUp = 5;
 
 /** Says in an element whether the site has what was published, by anyone. */
 export class SiteStatus {
@@ -31,13 +33,16 @@ export class SiteStatus {
   /** Asks once, and again for as long as the site is being updated and this page is seen. */
   async look(): Promise<void> {
     const turn = ++this.#turn;
+    let failures = 0;
     do {
       try {
         const found = await this.#ask();
         if (turn !== this.#turn) return;
         this.#show(found);
+        failures = 0;
       } catch {
         // reason: a request that fails says nothing about the site; the next may not.
+        if (++failures === failuresToGiveUp && turn === this.#turn) this.#show(null);
       }
       if (!this.#updating) return;
       await this.#wait(pollMs);

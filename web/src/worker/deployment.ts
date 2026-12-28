@@ -17,9 +17,11 @@ export async function siteState(repository: Repository, now: number = Date.now()
       if (now - date < beginMs) return { state: "updating" };
       continue;
     }
-    const failed = checks.find(({ conclusion }) => conclusion !== null && !passed.has(conclusion));
+    // The last run of each: the site may have been built again since one failed.
+    const last = [...new Map(checks.toSorted((a, b) => a.started - b.started).map((check) => [check.name, check])).values()];
+    const failed = last.find(({ conclusion }) => conclusion !== null && !passed.has(conclusion));
     if (failed) return { state: "failed", url: failed.url };
-    return { state: checks.every(({ conclusion }) => conclusion !== null) ? "updated" : "updating" };
+    return { state: last.every(({ conclusion }) => conclusion !== null) ? "updated" : "updating" };
   }
   return null;
 }

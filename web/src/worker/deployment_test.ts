@@ -15,7 +15,7 @@ function branch(...commits: readonly (Partial<Commit> & { readonly checks: reado
     commit: never,
     recent: () => Promise.resolve(commits.map((commit, i) => ({ id: String(i), message: "m", date: old, ...commit }))),
     checks: (id): Promise<readonly Check[] | null> =>
-      Promise.resolve(commits[Number(id)]?.checks?.map((conclusion) => ({ conclusion, url: `run ${id}` })) ?? null),
+      Promise.resolve(commits[Number(id)]?.checks?.map((conclusion, i) => ({ name: `check ${i}`, started: old, conclusion, url: `run ${id}` })) ?? null),
   };
 }
 
@@ -38,6 +38,15 @@ const cases = {
   "unknown when nothing builds the site": [branch({ checks: [] }), null],
   "unknown when the app may not read checks": [branch({ checks: null }), null],
 } as const;
+
+test("the site is updated once it is built again after a failure", async () => {
+  const runs: readonly Check[] = [
+    { name: "build", started: now, conclusion: "success", url: "nightly" },
+    { name: "build", started: old, conclusion: "failure", url: "push" },
+  ];
+
+  assertEquals(await siteState({ ...branch({ checks: [] }), checks: () => Promise.resolve(runs) }, now), { state: "updated" });
+});
 
 for (const [name, [repository, expected]] of Object.entries(cases)) {
   test(`the site is ${name}`, async () => {

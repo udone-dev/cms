@@ -30,6 +30,10 @@ export interface Commit {
 
 /** Something that is run for a commit, as a build of the site. */
 export interface Check {
+  /** Of what it is a run: the same commit may have several. */
+  readonly name: string;
+  /** In milliseconds. */
+  readonly started: number;
   /** Null until it ends. */
   readonly conclusion: string | null;
   readonly url: string;
@@ -142,7 +146,9 @@ export class GitHub implements Repository {
     const res = await this.#fetch(`/repos/${this.#options.repo}/commits/${commit}/check-runs?per_page=100`, await this.#bearer());
     if (res.status === 403) return null; // the app has no permission "Checks"
     const { check_runs: runs } = record(await (await ok(res)).json());
-    return (Array.isArray(runs) ? runs : []).map(record).map(({ conclusion, html_url: url }) => ({
+    return (Array.isArray(runs) ? runs : []).map(record).map(({ name, started_at: started, conclusion, html_url: url }) => ({
+      name: String(name),
+      started: typeof started === "string" ? Date.parse(started) : Infinity, // one that waits is the newest
       conclusion: typeof conclusion === "string" ? conclusion : null,
       url: String(url),
     }));

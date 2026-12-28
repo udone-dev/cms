@@ -436,8 +436,10 @@ func TestLocalGitStore_SaveEntry_From(t *testing.T) {
 	opened, err := s.GetEntry(t.Context(), "posts", "a")
 	require.NoError(t, err)
 	require.Equal(t, created.Versions, opened.Versions)
-	_, err = save("Theirs", opened.Versions)
-	require.NoError(t, err)
+	for range 2 { // again, as when the answer was lost
+		_, err = save("Theirs", opened.Versions)
+		require.NoError(t, err)
+	}
 
 	for name, from := range map[string]map[string]string{
 		"begun before theirs":           opened.Versions,

@@ -49,6 +49,14 @@ for (const [name, answer] of [["all is well", { state: "updated" }], ["nothing i
   });
 }
 
+test("claims nothing once no request is answered", async () => {
+  const { status: site, shown } = status([new Error("signed out")]);
+
+  await site.published();
+
+  assertEquals(shown(), "");
+});
+
 test("takes back a failure once the site is updated", async () => {
   const { status: site, shown } = status([{ state: "failed", url: "https://example.com/run" }, { state: "updated" }]);
 
