@@ -141,7 +141,9 @@ test("publishes over the version it was written from, and over no other", async 
   const [second] = await publish("81936532a8708438", "後");
   const [untranslated] = await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { en: fields }, from: { en: "" } });
 
-  assertEquals([first, second, untranslated], [200, 409, 409]);
+  const [again] = await publish("81936532a8708438", "先");
+
+  assertEquals([first, second, untranslated, again], [200, 409, 409, 200]);
   assertEquals(repository.files.get("src/news/ja/new.md"), file("先", "2026-03-01"));
 });
 

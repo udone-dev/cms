@@ -232,10 +232,12 @@ function edited(): void {
   const written = state.locales.filter((loc) => loc === activeLocale || loc in state.published || loc in before);
   const changed = written.filter((loc) => JSON.stringify(state.data[loc]) !== JSON.stringify(state.published[loc]));
   const begun = draftFrom();
+  const old = outdated(activeLocale);
   keep(
     Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])),
     // One without a version was kept before they were noted: it counts as begun from an older one.
-    { ...Object.fromEntries(changed.filter((loc) => !(loc in before)).map((loc) => [loc, version(loc)])), ...begun },
+    // So does one that shares fields with such a draft.
+    { ...Object.fromEntries(changed.filter((loc) => !(loc in before)).map((loc) => [loc, old ? "" : version(loc)])), ...begun },
   );
   if (changed.join() !== Object.keys(before).join()) {
     updateBadgesAndActions();
@@ -247,12 +249,17 @@ function edited(): void {
   livePage.follow();
 }
 
+/** Whether what is on the screen is nowhere else, as the browser had no room for it. */
+let unkept = false;
+
 /** Has the open entry's draft be these locales, begun from these versions; none removes it. */
 function keep(locales: Locales, from: Readonly<Record<string, string>>): void {
   if (state.collection === null || state.slug === null) return;
   try {
     drafts.set(state.collection.name, state.slug, locales, from);
+    unkept = false;
   } catch (err) {
+    unkept = true;
     showStatus(`This browser could not keep what you wrote: ${errorMessage(err)}`, "err");
   }
 }
@@ -650,6 +657,7 @@ async function selectCollection(name: string): Promise<void> {
   els.entryMeta.textContent = firstEntry === undefined ? "No entries yet" : "";
   els.saveBtn.disabled = true;
   els.previewDraftBtn.hidden = true;
+  els.newerNotice.hidden = true;
   els.discardDraftBtn.hidden = true;
   els.moreMenu.hidden = true;
   els.i18nControls.hidden = true;
@@ -725,19 +733,34 @@ function fetchEntry(col: Collection, slug: string): Promise<EntryResponse> {
   );
 }
 
-/** Opens the entry again if it was published elsewhere since it was opened. */
+/** Shows the open entry as it was published elsewhere since it was opened, but for what is written here. */
 async function lookForNewer(): Promise<void> {
-  const { collection, slug, isNew, versions } = state;
-  if (collection === null || slug === null || isNew) return;
+  const { collection, slug, versions } = state;
+  if (collection === null || slug === null || !state.entries.some((entry) => entry.slug === slug)) return;
   const opening = openings;
   const found = await fetchEntry(collection, slug);
   if (opening !== openings || versions !== state.versions) return; // it was left, or published here
   if (state.locales.every((loc) => (found.versions[loc] ?? "") === version(loc))) return;
-  openEntry(slug, false, found.locales, found.versions);
+  const written = draftOfEntry();
+  if (!unkept && !(state.activeLocale in written)) {
+    openEntry(slug, false, found.locales, found.versions);
+    return;
+  }
+  // The fields stay as they are: someone may be typing in one.
+  state.isNew = false;
+  state.published = structuredClone(found.locales);
+  state.versions = found.versions;
+  for (const [loc, doc] of Object.entries(found.locales)) {
+    if (loc !== state.activeLocale && !(loc in written)) state.data[loc] = structuredClone(doc);
+  }
+  updateBadgesAndActions();
+  renderLocaleTabs();
+  renderEntryMeta(collection, slug);
 }
 
 /** Opens an entry as it is on the site, with what is written since. */
 function openEntry(slug: string, isNew: boolean, published: Locales, versions: Readonly<Record<string, string>>): void {
+  unkept = false;
   state.slug = slug;
   state.isNew = isNew;
   state.published = isNew ? {} : structuredClone(published);
@@ -2081,8 +2104,14 @@ async function discardDraft(): Promise<void> {
   if (collection === null || slug === null) return;
   const rest = without(draftOfEntry(), activeLocale);
   keep(rest, draftFrom());
-  if (state.isNew && Object.keys(rest).length === 0) await selectCollection(collection.name);
-  else await selectEntry(slug);
+  if (state.isNew && Object.keys(rest).length === 0) {
+    await selectCollection(collection.name);
+  } else {
+    // As it was looked up last, not again: what is typed meanwhile would keep the draft.
+    openEntry(slug, state.isNew, state.published, state.versions);
+    // The other drafts have the fields they share from the one that is discarded.
+    if (!state.isNew && Object.keys(rest).length > 0) edited();
+  }
   showStatus(`Draft discarded (${activeLocale.toUpperCase()}).`, "ok");
 }
 
@@ -2209,21 +2238,17 @@ async function publishCurrent(): Promise<void> {
     showStatus(parts.join(" · "), "ok");
     await loadEntries();
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) await reopen();
+    if (err instanceof ApiError && err.status === 409) {
+      try {
+        await loadEntries(); // which may have one of this name now
+        await lookForNewer();
+      } catch {
+        // reason: that it was not published is said in any case.
+      }
+    }
     showStatus(`${failure}: ${errorMessage(err)}`, "err");
   } finally {
     els.saveBtn.disabled = false;
-  }
-}
-
-/** Shows what someone else published of the open entry, or that the site has one of its name now. */
-async function reopen(): Promise<void> {
-  const { slug } = state;
-  try {
-    await loadEntries();
-    if (slug !== null && state.slug === slug) await selectEntry(slug);
-  } catch {
-    // reason: that it was not published is said in any case.
   }
 }
 
@@ -2339,6 +2364,7 @@ els.sidebarExpandBtn.addEventListener("click", () => {
   setSidebarCollapsed(false);
 });
 els.form.addEventListener("input", () => edited());
+els.form.addEventListener("change", () => edited()); // some fields take their value only then
 globalThis.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === "s") {
