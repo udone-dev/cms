@@ -282,27 +282,25 @@ func versionOf(content []byte) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// checkVersions returns ErrChanged if a file is not of the version in from, by
-// locale, where "" is that there is no file. Locales not in from are not checked.
-func (s *LocalGitStore) checkVersions(col *schema.Collection, slug string, from map[string]string) error {
-	for loc, version := range from {
-		current := ""
-		raw, err := s.root.ReadFile(s.entryRelPath(col, loc, slug))
-		if err == nil {
-			current = versionOf(raw)
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("read entry %s (%s): %w", slug, loc, err)
-		}
-		if current != version {
-			return fmt.Errorf("%w: %s (%s)", ErrChanged, slug, loc)
-		}
+// checkVersion returns ErrChanged if a file is neither of the version from, where
+// "" is that there is no file, nor what is to be written, as after a commit that failed.
+func (s *LocalGitStore) checkVersion(relPath, from, written string) error {
+	current := ""
+	raw, err := s.root.ReadFile(relPath)
+	if err == nil {
+		current = versionOf(raw)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read entry %q: %w", relPath, err)
+	}
+	if current != from && current != written {
+		return fmt.Errorf("%w: %s", ErrChanged, relPath)
 	}
 	return nil
 }
 
 // SaveEntry validates and writes locale documents, runs the build hook before
 // committing (rolling back files on build failure), and optionally commits and pushes to Git.
-// It writes nothing over a version other than those in from: see checkVersions.
+// It writes over no version other than those in from, by locale; those not in it are not checked.
 func (s *LocalGitStore) SaveEntry(
 	ctx context.Context,
 	collectionName, slug string,
@@ -356,9 +354,6 @@ func (s *LocalGitStore) SaveEntry(
 		return nil, err
 	}
 	sortedLocales := slices.Sorted(maps.Keys(locales))
-	if err := s.checkVersions(col, slug, from); err != nil {
-		return nil, err
-	}
 
 	// Validate and format every locale before touching disk.
 	type preparedWrite struct {
@@ -382,6 +377,11 @@ func (s *LocalGitStore) SaveEntry(
 		writes = append(writes, preparedWrite{relPath: relPath, content: formatted})
 		relPaths = append(relPaths, relPath)
 		versions[loc] = versionOf(formatted)
+		if version, ok := from[loc]; ok {
+			if err := s.checkVersion(relPath, version, versions[loc]); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	snaps, err := s.snapshotFiles(relPaths)
