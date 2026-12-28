@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -499,16 +500,14 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 	if s.schema.MediaFolder == "" {
 		return "", fmt.Errorf("%w: media_folder is not configured", ErrNotAllowed)
 	}
-	base := path.Base(strings.ReplaceAll(filename, "\\", "/"))
-	safe := strings.Trim(mediaBadChars.ReplaceAllString(base, "-"), "-.")
-	if safe == "" {
-		return "", fmt.Errorf("store: invalid media filename %q", filename)
-	}
+	base := strings.TrimRight(path.Base(strings.ReplaceAll(filename, "\\", "/")), ".")
+	ext := mediaBadChars.ReplaceAllString(path.Ext(base), "")
+	stem := strings.Trim(mediaBadChars.ReplaceAllString(strings.TrimSuffix(base, path.Ext(base)), "-"), "-.")
+	stem = cmp.Or(stem, "file") // as of 写真.png
 
 	// Of a name for its content: screenshots are all image.png, and the second
 	// would take the place of the first.
-	ext := path.Ext(safe)
-	safe = fmt.Sprintf("%s-%.4x%s", strings.TrimSuffix(safe, ext), sha256.Sum256(data), ext)
+	safe := fmt.Sprintf("%s-%.4x%s", stem, sha256.Sum256(data), ext)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

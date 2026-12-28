@@ -262,7 +262,7 @@ function uploadsIn(content: string): ReadonlyMap<string, Blob> {
     if (upload) found.set(url, upload);
     if (upload !== undefined) continue;
     uploads.set(url, null);
-    void fetch(`/api/media/${url.slice(folder.length)}`).then(async (res) => {
+    void fetch(`api/media/${url.slice(folder.length)}`).then(async (res) => {
       if (!res.ok) return;
       uploads.set(url, await res.blob());
       livePage.follow();
@@ -328,7 +328,7 @@ function ensureLocaleDoc(locale: string): Record<string, unknown> {
 
 async function init(): Promise<void> {
   try {
-    const health = await api.requestJSON<HealthResponse>("/api/health");
+    const health = await api.requestJSON<HealthResponse>("api/health");
     els.siteId.textContent = health.siteId || "local";
     state.previewEnabled = health.preview;
     drafts = new Drafts(localStorage, health.siteId);
@@ -337,7 +337,7 @@ async function init(): Promise<void> {
     els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
 
-    const me = await api.requestJSON<AuthMeResponse>("/api/auth/me");
+    const me = await api.requestJSON<AuthMeResponse>("api/auth/me");
     state.authEnabled = me.authEnabled;
     state.user = me.user ?? null;
 
@@ -359,7 +359,7 @@ async function init(): Promise<void> {
       els.userPanel.hidden = true;
     }
 
-    const schema = await api.requestJSON<Schema>("/api/schema");
+    const schema = await api.requestJSON<Schema>("api/schema");
     state.schema = schema;
     state.me = state.authEnabled
       ? state.user?.author ?? ""
@@ -385,7 +385,7 @@ async function requestMagicLink(e: Event): Promise<void> {
   if (email === "") return;
   els.magicBtn.disabled = true;
   try {
-    await api.requestJSON<{ ok: boolean }>("/api/auth/magic-link", {
+    await api.requestJSON<{ ok: boolean }>("api/auth/magic-link", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email }),
@@ -405,7 +405,7 @@ async function loginWithPasskey(): Promise<void> {
   }
   try {
     const email = els.loginEmail.value.trim();
-    const begin = await api.requestJSON<PasskeyBeginResponse>("/api/auth/passkey/login/begin", {
+    const begin = await api.requestJSON<PasskeyBeginResponse>("api/auth/passkey/login/begin", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email }),
@@ -451,7 +451,7 @@ async function loginWithPasskey(): Promise<void> {
       },
     };
     await api.requestJSON<{ ok: boolean }>(
-      `/api/auth/passkey/login/finish?challengeId=${encodeURIComponent(begin.challengeId)}`,
+      `api/auth/passkey/login/finish?challengeId=${encodeURIComponent(begin.challengeId)}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -470,7 +470,7 @@ async function registerPasskey(): Promise<void> {
     return;
   }
   try {
-    const begin = await api.requestJSON<PasskeyBeginResponse>("/api/auth/passkey/register/begin", {
+    const begin = await api.requestJSON<PasskeyBeginResponse>("api/auth/passkey/register/begin", {
       method: "POST",
     });
     const pub = begin.options.publicKey;
@@ -525,7 +525,7 @@ async function registerPasskey(): Promise<void> {
       },
     };
     await api.requestJSON<{ ok: boolean }>(
-      `/api/auth/passkey/register/finish?challengeId=${
+      `api/auth/passkey/register/finish?challengeId=${
         encodeURIComponent(begin.challengeId)
       }&name=Browser`,
       {
@@ -541,7 +541,7 @@ async function registerPasskey(): Promise<void> {
 }
 
 async function logout(): Promise<void> {
-  await api.requestJSON<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
+  await api.requestJSON<{ ok: boolean }>("api/auth/logout", { method: "POST" });
   location.reload();
 }
 
@@ -559,7 +559,7 @@ function renderAuthorPanel(): void {
 async function chooseAuthor(author: string): Promise<void> {
   try {
     if (state.authEnabled) {
-      await api.requestJSON<{ author: string }>("/api/auth/me/author", {
+      await api.requestJSON<{ author: string }>("api/auth/me/author", {
         method: "PUT",
         body: JSON.stringify({ author }),
       });
@@ -585,7 +585,7 @@ function renderCollections(): void {
           class: `nav-item ${state.collection?.name === col.name ? "active" : ""}`,
           onClick: () => {
             if (state.collection?.name === col.name) return;
-            void selectCollection(col.name);
+            opened(selectCollection(col.name));
           },
         },
         col.label || col.name,
@@ -594,45 +594,57 @@ function renderCollections(): void {
   );
 }
 
+/** Says so if what was clicked did not open. */
+function opened(opening: Promise<void>): void {
+  opening.catch((err) => showStatus(`Could not open it: ${errorMessage(err)}`, "err"));
+}
+
 async function selectCollection(name: string): Promise<void> {
   if (state.schema === null) return;
   clearStatus();
   const col = state.schema.collections.find((c) => c.name === name);
   if (col === undefined) return;
 
+  const opening = ++openings;
+  const entries = await fetchEntries(col);
+  if (opening !== openings) return; // another was chosen meanwhile
   state.collection = col;
+  state.entries = entries;
   state.locales = getCollectionLocales(col, state.schema);
   state.activeLocale = state.locales[0] ?? "default";
   els.newEntryBtn.hidden = !col.create;
   renderCollections();
 
-  await loadEntries();
+  // Closed before another opens: until then it could be taken for one of this collection.
   const firstEntry = listedEntries()[0];
-  if (firstEntry !== undefined) {
-    await selectEntry(firstEntry.slug);
-  } else {
-    state.slug = null;
-    state.data = {};
-    els.entryTitle.textContent = col.label || col.name;
-    els.entryBadge.hidden = true;
-    els.entryMeta.textContent = "No entries yet";
-    els.saveBtn.disabled = true;
-    els.previewDraftBtn.hidden = true;
-    els.discardDraftBtn.hidden = true;
-    els.moreMenu.hidden = true;
-    els.i18nControls.hidden = true;
-    els.topbarSep.hidden = true;
-    els.topbarTitle.textContent = col.label || col.name;
-    els.form.replaceChildren();
-    renderLive();
-  }
+  state.slug = null;
+  state.data = {};
+  els.entryTitle.textContent = col.label || col.name;
+  els.entryBadge.hidden = true;
+  els.entryMeta.textContent = firstEntry === undefined ? "No entries yet" : "";
+  els.saveBtn.disabled = true;
+  els.previewDraftBtn.hidden = true;
+  els.discardDraftBtn.hidden = true;
+  els.moreMenu.hidden = true;
+  els.i18nControls.hidden = true;
+  els.topbarSep.hidden = true;
+  els.topbarTitle.textContent = col.label || col.name;
+  els.form.replaceChildren();
+  renderLive();
+  renderEntries();
+  if (firstEntry !== undefined) await selectEntry(firstEntry.slug);
+}
+
+function fetchEntries(col: Collection): Promise<readonly EntrySummary[]> {
+  return api.requestJSON<readonly EntrySummary[]>(`api/collections/${encodeURIComponent(col.name)}/entries`);
 }
 
 async function loadEntries(): Promise<void> {
-  if (state.collection === null) return;
-  state.entries = await api.requestJSON<readonly EntrySummary[]>(
-    `/api/collections/${encodeURIComponent(state.collection.name)}/entries`,
-  );
+  const col = state.collection;
+  if (col === null) return;
+  const entries = await fetchEntries(col);
+  if (state.collection !== col) return;
+  state.entries = entries;
   renderEntries();
 }
 
@@ -651,7 +663,7 @@ function renderEntries(): void {
           class: `nav-item ${state.slug === entry.slug ? "active" : ""}`,
           onClick: () => {
             if (state.slug === entry.slug) return;
-            void selectEntry(entry.slug);
+            opened(selectEntry(entry.slug));
           },
         },
         el(
@@ -677,7 +689,7 @@ async function selectEntry(slug: string): Promise<void> {
   const opening = ++openings;
   const isNew = !state.entries.some((entry) => entry.slug === slug);
   const published = isNew ? {} : (await api.requestJSON<EntryResponse>(
-    `/api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
+    `api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
   )).locales;
   if (opening !== openings || state.collection !== col) return; // another was chosen meanwhile
   openEntry(slug, isNew, published);
@@ -1365,11 +1377,15 @@ function renderField(
         try {
           const form = new FormData();
           form.append("file", file);
-          const res = await api.requestJSON<MediaUploadResponse>("/api/media", {
+          const res = await api.requestJSON<MediaUploadResponse>("api/media", {
             method: "POST",
             body: form,
           });
           const snippet = `![${file.name}](${res.url})`;
+          if (!textarea.isConnected) {
+            showStatus(`Uploaded, but its entry is no longer open. To add it there: ${snippet}`, "ok");
+            return;
+          }
           const next = insertAtCursor(
             textarea.value,
             textarea.selectionStart,
@@ -1703,10 +1719,14 @@ function renderField(
             try {
               const form = new FormData();
               form.append("file", file);
-              const res = await api.requestJSON<MediaUploadResponse>("/api/media", {
+              const res = await api.requestJSON<MediaUploadResponse>("api/media", {
                 method: "POST",
                 body: form,
               });
+              if (!textInput.isConnected) {
+                showStatus(`Uploaded, but its entry is no longer open. To add it there: ${res.url}`, "ok");
+                return;
+              }
               container[field.name] = res.url;
               textInput.value = res.url;
               edited();
@@ -2035,7 +2055,7 @@ async function previewDraft(): Promise<void> {
   try {
     const colName = encodeURIComponent(state.collection.name);
     const res = await api.requestJSON<PreviewResponse>(
-      `/api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/preview`,
+      `api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/preview`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2089,13 +2109,13 @@ async function publishCurrent(): Promise<void> {
     const { collection, slug, activeLocale: locale } = state;
     const payloadLocales = structuredClone(activeLocalePayload());
     const res = state.isNew
-      ? await api.requestJSON<SaveResult>(`/api/collections/${colName}/entries`, {
+      ? await api.requestJSON<SaveResult>(`api/collections/${colName}/entries`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug, locales: payloadLocales }),
       })
       : await api.requestJSON<SaveResult>(
-        `/api/collections/${colName}/entries/${encodeURIComponent(slug)}/publish`,
+        `api/collections/${colName}/entries/${encodeURIComponent(slug)}/publish`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2152,7 +2172,7 @@ async function deleteCurrentEntry(): Promise<void> {
   try {
     const colName = state.collection.name;
     const res = await api.requestJSON<SaveResult>(
-      `/api/collections/${encodeURIComponent(colName)}/entries/${encodeURIComponent(state.slug)}`,
+      `api/collections/${encodeURIComponent(colName)}/entries/${encodeURIComponent(state.slug)}`,
       { method: "DELETE" },
     );
     if (res.build?.ran && !res.build.ok) {

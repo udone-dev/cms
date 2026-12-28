@@ -122,6 +122,26 @@ Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides 
 | `-smtp-host` / `-smtp-port` / `-smtp-user` / `-smtp-pass` / `-smtp-from` | — | SMTP settings for magic-link delivery (logs to stderr when omitted) |
 | `-site-id` | directory's name | Name of the site in the editor; its drafts go by it |
 
+## In the browser alone
+
+`udonecms serve` runs on the computer of whoever writes. The same editor can also be a page that people sign in to, with nothing to install and no GitHub account of theirs: a Cloudflare Worker, in [`web/src/worker`](./web/src/worker), reads the site's content from GitHub and commits what is published. It has no database: drafts stay in each browser, and [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) signs people in.
+
+It publishes by a commit to the branch, so the site needs a host or a workflow that builds it from there. It runs no `build` of `config.yml`. A commit of an upload ends in `[skip ci]`, as the site needs the file only once an entry with it is published.
+
+To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.jsonc), and:
+
+1. Register a [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with the permission "Contents: Read and write" and no webhook. Install it on the site's repository alone, and make a private key.
+2. In Cloudflare Access, add a self-hosted application for the address and its path `app`, with a policy that names who may write.
+3. Run the [App workflow](./.github/workflows/app.yml), and give the Worker these variables, the key as a secret. Until then it answers no one.
+
+| Variable | Value |
+| --- | --- |
+| `REPO`, `BRANCH` | The site, as `owner/name`, and the branch it is built from |
+| `GITHUB_APP_ID` | The app's ID |
+| `GITHUB_APP_KEY` | The app's private key, the whole file |
+| `ACCESS_TEAM` | `https://<team>.cloudflareaccess.com` |
+| `ACCESS_AUD` | The Access application's AUD tag |
+
 ## Architecture
 
 - `internal/schema` — Normalized `Schema IR` and Sveltia / Decap `config.yml` parser + validator.

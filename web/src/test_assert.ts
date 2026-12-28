@@ -80,3 +80,13 @@ export async function assertRejects<E extends Error>(
   }
   return caught;
 }
+
+export function assertThrows(fn: () => unknown, includes: string): void {
+  try {
+    fn();
+  } catch (err) {
+    assertContains(err instanceof Error ? err.message : String(err), includes);
+    return;
+  }
+  throw new Error(`nothing was thrown; wanted ${JSON.stringify(includes)}`);
+}
