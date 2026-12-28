@@ -868,7 +868,6 @@
   .status-banner {
     border-radius: var(--radius);
     padding: var(--space-3) var(--space-4);
-    margin-bottom: var(--space-4);
     font-size: var(--text-control);
     white-space: pre-wrap;
     display: flex;
@@ -902,6 +901,19 @@
     background: var(--ok-bg);
     color: var(--ok-fg);
     border: 1px solid var(--ok-border);
+  }
+
+  /* In the top bar, so that it is seen wherever one is in a long entry. */
+  .topbar .status-banner {
+    flex: 1 0 100%;
+    max-height: 40vh;
+    overflow-y: auto;
+  }
+
+  .status-banner.warn {
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border: 1px solid var(--warn-border);
   }
 
   .status-banner.err {

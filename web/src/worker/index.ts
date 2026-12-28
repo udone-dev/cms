@@ -4,7 +4,7 @@ import type { Fields } from "./document.ts";
 import { RequestError } from "./errors.ts";
 import { GitHub, type Repository } from "./github.ts";
 import { isRecord } from "./json.ts";
-import { Site } from "./site.ts";
+import { Site, type Versions } from "./site.ts";
 
 /** See the README, "In the browser alone". */
 export interface Env {
@@ -69,14 +69,16 @@ export async function answer(request: Request, siteId: string, repository: Repos
         return Response.json(await site.list(name));
       case "POST all": {
         const sent = await payload(request);
-        return Response.json(await site.save(name, sent.slug, sent.locales, true), { status: 201 });
+        return Response.json(await site.save(name, sent.slug, sent.locales, {}, true), { status: 201 });
       }
       case "GET one":
         return Response.json(await site.get(name, slug));
       case "DELETE one":
         return Response.json(await site.delete(name, slug));
-      case "POST publish":
-        return Response.json(await site.save(name, slug, (await payload(request)).locales, false));
+      case "POST publish": {
+        const sent = await payload(request);
+        return Response.json(await site.save(name, slug, sent.locales, sent.from, false));
+      }
     }
     throw new RequestError(404, "not found");
   } catch (err) {
@@ -86,7 +88,13 @@ export async function answer(request: Request, siteId: string, repository: Repos
   }
 }
 
-async function payload(request: Request): Promise<{ readonly slug: string; readonly locales: Record<string, Fields> }> {
+interface Payload {
+  readonly slug: string;
+  readonly locales: Record<string, Fields>;
+  readonly from: Versions;
+}
+
+async function payload(request: Request): Promise<Payload> {
   const sent: unknown = await request.json();
   if (!isRecord(sent) || !isRecord(sent.locales)) throw new RequestError(400, "no entry was sent");
   const locales: Record<string, Fields> = {};
@@ -94,7 +102,9 @@ async function payload(request: Request): Promise<{ readonly slug: string; reado
     if (!isRecord(fields)) throw new RequestError(400, "no entry was sent");
     locales[locale] = fields;
   }
-  return { slug: typeof sent.slug === "string" ? sent.slug.trim() : "", locales };
+  const from: Record<string, string> = {};
+  for (const [locale, version] of Object.entries(isRecord(sent.from) ? sent.from : {})) from[locale] = String(version);
+  return { slug: typeof sent.slug === "string" ? sent.slug.trim() : "", locales, from };
 }
 
 async function saveUpload(request: Request, site: Site): Promise<string> {

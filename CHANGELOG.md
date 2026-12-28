@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - The editor can be a page that people sign in to, with nothing to install: a Cloudflare Worker that commits to GitHub. See [In the browser alone](./README.md#in-the-browser-alone).
+- **Fixed:** publishing silently took the place of what someone else had published since the draft was begun, as from another computer. It is refused now, and the editor says so when the entry is opened or come back to; "Keep mine" publishes over it all the same.
+- What the editor has to say shows in the top bar, where it is seen from anywhere in a long entry.
 - Fixed: while the list of another collection loaded, Publish put the open entry into that collection.
 - Fixed: an upload named only in letters a URL does not have, as `写真.png`, lost its extension.
 - An entry or a collection that cannot be opened says why, and so does an upload whose entry was left meanwhile.

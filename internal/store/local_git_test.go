@@ -164,6 +164,8 @@ func TestLocalGitStore_SaveEntry(t *testing.T) {
 	})
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, s.Close()) }()
+	opened, err := s.GetEntry(ctx, "company", "index")
+	require.NoError(t, err)
 
 	tests := map[string]struct {
 		collection string
@@ -208,7 +210,7 @@ func TestLocalGitStore_SaveEntry(t *testing.T) {
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			res, err := s.SaveEntry(ctx, tt.collection, tt.slug, tt.locales, tt.create)
+			res, err := s.SaveEntry(ctx, tt.collection, tt.slug, tt.locales, opened.Versions, tt.create)
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
 				return
@@ -384,9 +386,11 @@ func TestLocalGitStore_SaveEntry_BuildFailureSkipsCommitAndRestoresFiles(t *test
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, s.Close()) }()
 
+	opened, err := s.GetEntry(ctx, "company", "index")
+	require.NoError(t, err)
 	res, err := s.SaveEntry(ctx, "company", "index", map[string]map[string]any{
 		"ja": {"title": "Broken Update", "body": "Should roll back."},
-	}, false)
+	}, opened.Versions, false)
 	require.NoError(t, err)
 	assert.True(t, res.Build.Ran)
 	assert.False(t, res.Build.OK)
@@ -424,16 +428,49 @@ func TestLocalGitStore_SaveMedia_SameName(t *testing.T) {
 	}
 }
 
+func TestLocalGitStore_SaveEntry_From(t *testing.T) {
+	s, err := NewLocalGitStore(Options{RootDir: t.TempDir(), Schema: testSchema()})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, s.Close()) })
+	save := func(title string, from map[string]string) (*SaveResult, error) {
+		return s.SaveEntry(t.Context(), "posts", "a", map[string]map[string]any{"default": {"title": title}}, from, false)
+	}
+	created, err := save("First", map[string]string{"default": ""})
+	require.NoError(t, err)
+	opened, err := s.GetEntry(t.Context(), "posts", "a")
+	require.NoError(t, err)
+	require.Equal(t, created.Versions, opened.Versions)
+	for range 2 { // again, as when the answer was lost
+		_, err = save("Theirs", opened.Versions)
+		require.NoError(t, err)
+	}
+
+	for name, from := range map[string]map[string]string{
+		"begun before theirs":           opened.Versions,
+		"begun when there was no entry": {"default": ""},
+		"of no version":                 nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := save("Mine", from)
+
+			require.ErrorIs(t, err, ErrChanged)
+			entry, err := s.GetEntry(t.Context(), "posts", "a")
+			require.NoError(t, err)
+			assert.Equal(t, "Theirs", entry.Locales["default"]["title"])
+		})
+	}
+}
+
 func TestLocalGitStore_SaveEntry_CreateTaken(t *testing.T) {
 	dir := t.TempDir()
 	s, err := NewLocalGitStore(Options{RootDir: dir, Schema: testSchema()})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, s.Close()) })
 	post := func(title string) map[string]map[string]any { return map[string]map[string]any{"default": {"title": title}} }
-	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Theirs"), true)
+	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Theirs"), nil, true)
 	require.NoError(t, err)
 
-	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Mine"), true)
+	_, err = s.SaveEntry(t.Context(), "posts", "a", post("Mine"), nil, true)
 
 	require.ErrorIs(t, err, ErrExists)
 	entry, err := s.GetEntry(t.Context(), "posts", "a")

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,7 @@ var (
 	ErrNotAllowed  = errors.New("store: operation not allowed")
 	ErrInvalidSlug = errors.New("store: invalid slug")
 	ErrExists      = errors.New("store: there is an entry of this name already")
+	ErrChanged     = errors.New("store: the entry was published by someone else meanwhile")
 )
 
 var (
@@ -53,6 +55,8 @@ type Entry struct {
 	Collection string                    `json:"collection"`
 	Slug       string                    `json:"slug"`
 	Locales    map[string]map[string]any `json:"locales"`
+	// Versions tells, by locale, whether a file is still the one that was read.
+	Versions map[string]string `json:"versions,omitempty"`
 }
 
 // BuildResult records the outcome of the optional post-save build command.
@@ -70,6 +74,8 @@ type SaveResult struct {
 	Pushed    bool        `json:"pushed,omitempty"`
 	PushError string      `json:"pushError,omitempty"`
 	Build     BuildResult `json:"build"`
+	// Versions are those of the files written, by locale.
+	Versions map[string]string `json:"versions,omitempty"`
 }
 
 // Options configures a LocalGitStore instance.
@@ -242,6 +248,7 @@ func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug strin
 	defer s.mu.Unlock()
 
 	result := make(map[string]map[string]any)
+	versions := make(map[string]string)
 	for _, loc := range s.collectionLocales(col) {
 		relPath := s.entryRelPath(col, loc, slug)
 		raw, err := s.root.ReadFile(relPath)
@@ -251,6 +258,7 @@ func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug strin
 			}
 			return nil, fmt.Errorf("read entry %q: %w", relPath, err)
 		}
+		versions[loc] = versionOf(raw)
 		fields, body, err := ParseDocument(raw)
 		if err != nil {
 			return nil, fmt.Errorf("parse entry %q: %w", relPath, err)
@@ -265,15 +273,39 @@ func (s *LocalGitStore) GetEntry(ctx context.Context, collectionName, slug strin
 		Collection: collectionName,
 		Slug:       slug,
 		Locales:    result,
+		Versions:   versions,
 	}, nil
+}
+
+func versionOf(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:8])
+}
+
+// checkVersion returns ErrChanged if a file is neither of the version from, where
+// "" is that there is no file, nor what is to be written, as after a commit that failed.
+func (s *LocalGitStore) checkVersion(relPath, from, written string) error {
+	current := ""
+	raw, err := s.root.ReadFile(relPath)
+	if err == nil {
+		current = versionOf(raw)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read entry %q: %w", relPath, err)
+	}
+	if current != from && current != written {
+		return fmt.Errorf("%w: %s", ErrChanged, relPath)
+	}
+	return nil
 }
 
 // SaveEntry validates and writes locale documents, runs the build hook before
 // committing (rolling back files on build failure), and optionally commits and pushes to Git.
+// It writes over no version other than those in from, by locale; for one not in it, over none.
 func (s *LocalGitStore) SaveEntry(
 	ctx context.Context,
 	collectionName, slug string,
 	locales map[string]map[string]any,
+	from map[string]string,
 	create bool,
 ) (*SaveResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -330,6 +362,7 @@ func (s *LocalGitStore) SaveEntry(
 	}
 	writes := make([]preparedWrite, 0, len(sortedLocales))
 	relPaths := make([]string, 0, len(sortedLocales))
+	versions := make(map[string]string, len(sortedLocales))
 	for _, loc := range sortedLocales {
 		data := locales[loc]
 		if err := schema.ValidateEntry(col, data); err != nil {
@@ -343,6 +376,10 @@ func (s *LocalGitStore) SaveEntry(
 		relPath := s.entryRelPath(col, loc, slug)
 		writes = append(writes, preparedWrite{relPath: relPath, content: formatted})
 		relPaths = append(relPaths, relPath)
+		versions[loc] = versionOf(formatted)
+		if err := s.checkVersion(relPath, from[loc], versions[loc]); err != nil {
+			return nil, err
+		}
 	}
 
 	snaps, err := s.snapshotFiles(relPaths)
@@ -405,6 +442,7 @@ func (s *LocalGitStore) SaveEntry(
 		Pushed:    pushed,
 		PushError: pushErrMsg,
 		Build:     build,
+		Versions:  versions,
 	}, nil
 }
 

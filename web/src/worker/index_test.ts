@@ -107,15 +107,16 @@ test("opens an entry with every language it has", async () => {
       ja: { title: "新しい", date: "2026-02-01", body: "text" },
       en: { title: "New", date: "2026-02-01", body: "text" },
     },
+    versions: { ja: "81936532a8708438", en: "3213540ab5dedbc9" },
   }]);
 });
 
 test("publishes one language as one commit, and leaves the other", async () => {
   const repository = news();
 
-  const answered = await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { ja: fields } });
+  const answered = await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { ja: fields }, from: { ja: "81936532a8708438" } });
 
-  assertEquals(answered, [200, { commit: "0123456", pushed: true }]);
+  assertEquals(answered, [200, { commit: "0123456", pushed: true, versions: { ja: "c2c87734e7f30a50" } }]);
   assertEquals(repository.files.get("src/news/ja/new.md"), file("題", "2026-03-01"));
   assertEquals(repository.files.get("src/news/en/new.md"), file("New", "2026-02-01"));
   assertEquals(repository.messages, ["cms(news): update new"]);
@@ -125,8 +126,25 @@ test("makes no commit when nothing changed", async () => {
   const repository = news();
   const same = { title: "新しい", date: "2026-02-01", body: "text" };
 
-  assertEquals(await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { ja: same } }), [200, {}]);
+  const [status] = await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { ja: same } });
+
+  assertEquals(status, 200);
   assertEquals(repository.messages, []);
+});
+
+test("publishes over the version it was written from, and over no other", async () => {
+  const repository = news();
+  const publish = (from: string, title: string): Promise<[number, unknown]> =>
+    ask(repository, "POST", "collections/news/entries/new/publish", { locales: { ja: { ...fields, title } }, from: { ja: from } });
+
+  const [first] = await publish("81936532a8708438", "先");
+  const [second] = await publish("81936532a8708438", "後");
+  const [unversioned] = await ask(repository, "POST", "collections/news/entries/new/publish", { locales: { en: fields } });
+
+  const [again] = await publish("81936532a8708438", "先");
+
+  assertEquals([first, second, unversioned, again], [200, 409, 409, 200]);
+  assertEquals(repository.files.get("src/news/ja/new.md"), file("先", "2026-03-01"));
 });
 
 test("deletes an entry in every language", async () => {
