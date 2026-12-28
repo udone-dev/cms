@@ -102,6 +102,12 @@ export interface SaveResult {
   readonly versions?: Readonly<Record<string, string>>;
 }
 
+/** Whether the site has what was published. */
+export type SiteState =
+  | { readonly state: "updating" }
+  | { readonly state: "updated" }
+  | { readonly state: "failed"; readonly url: string };
+
 export interface PreviewResponse {
   readonly build: BuildResult;
   readonly previewUrl: string;
@@ -114,6 +120,8 @@ export interface HealthResponse {
   readonly draftPreview: boolean;
   readonly previewUrl?: string;
   readonly draftPreviewUrl?: string;
+  /** Whether api/site tells how the site gets on. */
+  readonly siteState?: boolean;
   readonly auth: boolean;
 }
 

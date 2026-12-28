@@ -130,7 +130,7 @@ It publishes by a commit to the branch, so the site needs a host or a workflow t
 
 To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.jsonc), and:
 
-1. Register a [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with the permission "Contents: Read and write" and no webhook. Install it on the site's repository alone, and make a private key.
+1. Register a [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with the permissions "Contents: Read and write" and "Checks: Read-only", and no webhook. The second is for the editor to say whether the site was updated. Install it on the site's repository alone, and make a private key.
 2. In Cloudflare Access, add a self-hosted application for the address and its path `app`, with a policy that names who may write.
 3. Run the [App workflow](./.github/workflows/app.yml), and give the Worker these variables, the key as a secret. Until then it answers no one.
 

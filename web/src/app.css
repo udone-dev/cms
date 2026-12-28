@@ -910,6 +910,28 @@
     overflow-y: auto;
   }
 
+  .site-status {
+    flex: 1 0 100%;
+    margin: 0;
+    font-size: var(--text-control);
+    color: var(--muted);
+  }
+
+  .site-status::before {
+    content: "●";
+    margin-right: var(--space-2);
+    color: var(--warn-fg);
+  }
+
+  .site-status.updated::before {
+    color: var(--ok-fg);
+  }
+
+  .site-status.failed,
+  .site-status.failed::before {
+    color: var(--err-fg);
+  }
+
   .status-banner.warn {
     background: var(--warn-bg);
     color: var(--warn-fg);

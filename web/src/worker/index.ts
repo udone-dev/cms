@@ -1,6 +1,7 @@
 import type { HealthResponse } from "../types.ts";
 import { Access } from "./access.ts";
 import type { Fields } from "./document.ts";
+import { siteState } from "./deployment.ts";
 import { RequestError } from "./errors.ts";
 import { GitHub, type Repository } from "./github.ts";
 import { isRecord } from "./json.ts";
@@ -51,11 +52,13 @@ export async function answer(request: Request, siteId: string, repository: Repos
     const [area = "", name = "", entries, slug = "", action] = path.slice(base.length).split("/").map(decodeURIComponent);
     switch (`${request.method} ${area}`) {
       case "GET health": {
-        const health: HealthResponse = { ok: true, siteId, preview: false, draftPreview: false, auth: false };
+        const health: HealthResponse = { ok: true, siteId, preview: false, draftPreview: false, siteState: true, auth: false };
         return Response.json(health);
       }
       case "GET auth": // by Access, before the editor
         return Response.json({ authEnabled: false });
+      case "GET site":
+        return Response.json(await siteState(repository));
       case "GET schema":
         return Response.json((await Site.open(repository, writer)).schema);
       case "GET media":

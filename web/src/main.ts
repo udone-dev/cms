@@ -33,6 +33,7 @@ import {
   switchCompareLocale,
   wrapSelection,
 } from "./logic.ts";
+import { SiteStatus } from "./site_state.ts";
 import type {
   AuthMeResponse,
   Collection,
@@ -45,6 +46,7 @@ import type {
   PreviewResponse,
   SaveResult,
   Schema,
+  SiteState,
   StatusKind,
   UserInfo,
 } from "./types.ts";
@@ -151,6 +153,7 @@ const els = {
   moreMenu: requireElement<HTMLDetailsElement>("more-menu"),
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
+  siteStatus: requireElement<HTMLParagraphElement>("site-status"),
   newerNotice: requireElement<HTMLDivElement>("newer-notice"),
   takeNewerBtn: requireElement<HTMLButtonElement>("take-newer-btn"),
   keepMineBtn: requireElement<HTMLButtonElement>("keep-mine-btn"),
@@ -297,6 +300,9 @@ function uploadsIn(content: string): ReadonlyMap<string, Blob> {
   return found;
 }
 
+/** Null where nothing tells how the site gets on, as with `udonecms serve`. */
+let siteStatus: SiteStatus | null = null;
+
 // Beside the editor there has to be room for it; else it is a click away.
 let liveOn = matchMedia("(min-width: 1180px)").matches;
 const livePage = new LivePage(els.livePane, currentDraft);
@@ -359,6 +365,10 @@ async function init(): Promise<void> {
     state.previewEnabled = health.preview;
     drafts = new Drafts(localStorage, health.siteId);
     state.draftPreviewEnabled = health.draftPreview;
+    if (health.siteState) {
+      siteStatus = new SiteStatus(els.siteStatus, () => api.requestJSON<SiteState | null>("api/site"));
+      void siteStatus.look();
+    }
     state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
     els.previewLink.href = health.previewUrl || "/preview/";
     els.previewLink.hidden = !state.previewEnabled;
@@ -2181,6 +2191,7 @@ async function publishCurrent(): Promise<void> {
       return;
     }
 
+    if (res.commit) void siteStatus?.published();
     failure = "Published, but the editor is not up to date; load it again";
     // What was written since it was sent stays a draft.
     const written = drafts.get(collection.name, slug);
@@ -2246,6 +2257,7 @@ async function deleteCurrentEntry(): Promise<void> {
       );
       return;
     }
+    void siteStatus?.published();
     drafts.set(colName, state.slug, {}, {});
     await selectCollection(colName);
     showStatus("Entry deleted.", "ok");
@@ -2316,6 +2328,7 @@ els.keepMineBtn.addEventListener("click", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;
+  void siteStatus?.look();
   lookForNewer().catch(() => {
     // reason: nobody asked; publishing looks again, and says so.
   });
