@@ -136,7 +136,7 @@ To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.js
 
 | Variable | Value |
 | --- | --- |
-| `SITES` | Each site as `owner/name`, or `owner/name@branch` if it is not built from `main`, with spaces between. Of several, the editor has a choice |
+| `SITES` | Each site as `owner/name`, or `owner/name@branch` if it is not built from `main`, with spaces between, and each repository once. The editor has a choice of them |
 | `GITHUB_APP_ID` | The app's ID |
 | `GITHUB_APP_KEY` | The app's private key, the whole file |
 | `ACCESS_TEAM` | `https://<team>.cloudflareaccess.com` |

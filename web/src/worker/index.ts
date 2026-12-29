@@ -9,7 +9,8 @@ import { Site, type Versions } from "./site.ts";
 
 /** See the README, "In the browser alone". */
 export interface Env {
-  readonly SITES: string;
+  /** Not there until it is given to the Worker. */
+  readonly SITES?: string;
   readonly GITHUB_APP_ID: string;
   readonly GITHUB_APP_KEY: string;
   readonly ACCESS_TEAM: string;
@@ -29,8 +30,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     kept ??= {
       access: new Access(env.ACCESS_TEAM, env.ACCESS_AUD),
-      sites: new Map(env.SITES.split(/\s+/).filter(Boolean).map((site) => {
-        const [repo = "", branch = "main"] = site.split("@");
+      sites: new Map((env.SITES ?? "").split(/\s+/).filter(Boolean).map((site) => {
+        const [, repo = site, branch = "main"] = /^(.+?)@(.+)$/.exec(site) ?? [];
         return [repo, new GitHub({ appId: env.GITHUB_APP_ID, appKey: env.GITHUB_APP_KEY, repo, branch })];
       })),
     };

@@ -372,14 +372,24 @@ function ensureLocaleDoc(locale: string): Record<string, unknown> {
 /** Where the server answers for the open site. */
 let siteApi = "api/";
 
-/** Names the open site, which ?site= tells of several, and offers the others. */
-function openSite({ siteId, sites = [] }: HealthResponse): string {
-  const site = sites.find((name) => name === new URLSearchParams(location.search).get("site")) ?? siteId;
-  if (sites.length > 0) siteApi = `api/${site}/`;
-  els.siteId.textContent = site || "local";
-  els.siteId.hidden = sites.length > 1;
-  els.siteChooser.hidden = sites.length < 2;
-  els.siteSelect.replaceChildren(...sites.map((name) => el("option", { value: name, selected: name === site }, name)));
+/** Opens the site that ?site= names, or else the first, and offers the others. */
+function openSite({ siteId, sites }: HealthResponse): string {
+  if (sites === undefined) {
+    els.siteId.textContent = siteId || "local";
+    return siteId;
+  }
+  const site = new URLSearchParams(location.search).get("site") ?? siteId;
+  els.siteId.hidden = true;
+  els.siteChooser.hidden = false;
+  els.siteSelect.replaceChildren(...sites.map((name) => el("option", { value: name }, name)));
+  els.siteSelect.value = site;
+  els.siteSelect.addEventListener("change", () => {
+    const chosen = els.siteSelect.value;
+    els.siteSelect.value = site; // this page stays with its site, also when Back returns to it
+    location.search = `?site=${chosen}`;
+  });
+  if (!sites.includes(site)) throw new Error(`There is no site ${site} here. Choose one of the list.`);
+  siteApi = `api/${site}/`;
   return site;
 }
 
@@ -2385,9 +2395,6 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
-els.siteSelect.addEventListener("change", () => {
-  location.search = `?site=${els.siteSelect.value}`;
-});
 els.authorSelect.addEventListener("change", () => {
   void chooseAuthor(els.authorSelect.value);
 });
