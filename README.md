@@ -126,17 +126,17 @@ Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides 
 
 `udonecms serve` runs on the computer of whoever writes. The same editor can also be a page that people sign in to, with nothing to install and no GitHub account of theirs: a Cloudflare Worker, in [`web/src/worker`](./web/src/worker), reads the site's content from GitHub and commits what is published. It has no database: drafts stay in each browser, and [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) signs people in.
 
-It publishes by a commit to the branch, so the site needs a host or a workflow that builds it from there. It runs no `build` of `config.yml`. A commit names whoever published as its co-author, by the email address they signed in with: in a public repository, anyone can read it. The one of an upload ends its headline in `[skip ci]`, as the site needs the file only once an entry with it is published.
+It publishes by a commit to the branch, so the site needs a host or a workflow that builds it from there. It runs no `build` of `config.yml`. A commit names whoever published as its co-author, by the email address they signed in with: in a public repository, anyone can read it. An upload is a commit too, whose headline ends in `[skip ci]`: the site needs the file only once an entry with it is published.
 
 To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.jsonc), and:
 
-1. Register a [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with the permissions "Contents: Read and write" and "Checks: Read-only", and no webhook. The second is for the editor to say whether the site was updated. Install it on the site's repository alone, and make a private key.
-2. In Cloudflare Access, add a self-hosted application for the address and its path `app`, with a policy that names who may write.
+1. Register a [GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) with the permissions "Contents: Read and write" and "Checks: Read-only", and no webhook. The second is for the editor to say whether the site was updated. Install it on the repositories of the sites alone, and make a private key.
+2. In Cloudflare Access, add a self-hosted application for the address and its path `app`, with a policy that names who may write. They may write to every site of the Worker. To let people in by a code sent to their email address, add the login method "One-time PIN".
 3. Run the [App workflow](./.github/workflows/app.yml), and give the Worker these variables, the key as a secret. Until then it answers no one.
 
 | Variable | Value |
 | --- | --- |
-| `REPO`, `BRANCH` | The site, as `owner/name`, and the branch it is built from |
+| `SITES` | Each site as `owner/name`, or `owner/name@branch` if it is not built from `main`, with spaces between. Of several, the editor has a choice |
 | `GITHUB_APP_ID` | The app's ID |
 | `GITHUB_APP_KEY` | The app's private key, the whole file |
 | `ACCESS_TEAM` | `https://<team>.cloudflareaccess.com` |

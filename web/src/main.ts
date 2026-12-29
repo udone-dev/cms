@@ -127,6 +127,8 @@ const els = {
   passkeyLoginBtn: requireElement<HTMLButtonElement>("passkey-login-btn"),
   appShell: requireElement<HTMLElement>("app-shell"),
   siteId: requireElement<HTMLElement>("site-id"),
+  siteChooser: requireElement<HTMLElement>("site-chooser"),
+  siteSelect: requireElement<HTMLSelectElement>("site-select"),
   collections: requireElement<HTMLElement>("collections"),
   entries: requireElement<HTMLElement>("entries"),
   entrySearch: requireElement<HTMLInputElement>("entry-search"),
@@ -300,7 +302,7 @@ function uploadsIn(content: string): ReadonlyMap<string, Blob> {
     if (upload) found.set(url, upload);
     if (upload !== undefined) continue;
     uploads.set(url, null);
-    void fetch(`api/media/${url.slice(folder.length)}`).then(async (res) => {
+    void fetch(`${siteApi}media/${url.slice(folder.length)}`).then(async (res) => {
       if (!res.ok) return;
       uploads.set(url, await res.blob());
       livePage.follow();
@@ -367,15 +369,29 @@ function ensureLocaleDoc(locale: string): Record<string, unknown> {
   return created;
 }
 
+/** Where the server answers for the open site. */
+let siteApi = "api/";
+
+/** Names the open site, which ?site= tells of several, and offers the others. */
+function openSite({ siteId, sites = [] }: HealthResponse): string {
+  const site = sites.find((name) => name === new URLSearchParams(location.search).get("site")) ?? siteId;
+  if (sites.length > 0) siteApi = `api/${site}/`;
+  els.siteId.textContent = site || "local";
+  els.siteId.hidden = sites.length > 1;
+  els.siteChooser.hidden = sites.length < 2;
+  els.siteSelect.replaceChildren(...sites.map((name) => el("option", { value: name, selected: name === site }, name)));
+  return site;
+}
+
 async function init(): Promise<void> {
   try {
     const health = await api.requestJSON<HealthResponse>("api/health");
-    els.siteId.textContent = health.siteId || "local";
+    const site = openSite(health);
     state.previewEnabled = health.preview;
-    drafts = new Drafts(localStorage, health.siteId);
+    drafts = new Drafts(localStorage, site);
     state.draftPreviewEnabled = health.draftPreview;
     if (health.siteState) {
-      siteStatus = new SiteStatus(els.siteStatus, () => api.requestJSON<SiteState | null>("api/site"));
+      siteStatus = new SiteStatus(els.siteStatus, () => api.requestJSON<SiteState | null>(`${siteApi}site`));
       void siteStatus.look();
     }
     state.previewUrl = health.previewUrl ? new URL(health.previewUrl, location.origin).href : "";
@@ -404,7 +420,7 @@ async function init(): Promise<void> {
       els.userPanel.hidden = true;
     }
 
-    const schema = await api.requestJSON<Schema>("api/schema");
+    const schema = await api.requestJSON<Schema>(`${siteApi}schema`);
     state.schema = schema;
     state.me = state.authEnabled
       ? state.user?.author ?? ""
@@ -682,7 +698,7 @@ async function selectCollection(name: string): Promise<void> {
 }
 
 function fetchEntries(col: Collection): Promise<readonly EntrySummary[]> {
-  return api.requestJSON<readonly EntrySummary[]>(`api/collections/${encodeURIComponent(col.name)}/entries`);
+  return api.requestJSON<readonly EntrySummary[]>(`${siteApi}collections/${encodeURIComponent(col.name)}/entries`);
 }
 
 async function loadEntries(): Promise<void> {
@@ -741,7 +757,7 @@ async function selectEntry(slug: string): Promise<void> {
 
 function fetchEntry(col: Collection, slug: string): Promise<EntryResponse> {
   return api.requestJSON<EntryResponse>(
-    `api/collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
+    `${siteApi}collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}`,
   );
 }
 
@@ -1456,7 +1472,7 @@ function renderField(
         try {
           const form = new FormData();
           form.append("file", file);
-          const res = await api.requestJSON<MediaUploadResponse>("api/media", {
+          const res = await api.requestJSON<MediaUploadResponse>(`${siteApi}media`, {
             method: "POST",
             body: form,
           });
@@ -1798,7 +1814,7 @@ function renderField(
             try {
               const form = new FormData();
               form.append("file", file);
-              const res = await api.requestJSON<MediaUploadResponse>("api/media", {
+              const res = await api.requestJSON<MediaUploadResponse>(`${siteApi}media`, {
                 method: "POST",
                 body: form,
               });
@@ -2140,7 +2156,7 @@ async function previewDraft(): Promise<void> {
   try {
     const colName = encodeURIComponent(state.collection.name);
     const res = await api.requestJSON<PreviewResponse>(
-      `api/collections/${colName}/entries/${encodeURIComponent(state.slug)}/preview`,
+      `${siteApi}collections/${colName}/entries/${encodeURIComponent(state.slug)}/preview`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2194,13 +2210,13 @@ async function publishCurrent(): Promise<void> {
     const { collection, slug, activeLocale: locale } = state;
     const payloadLocales = structuredClone(activeLocalePayload());
     const res = state.isNew
-      ? await api.requestJSON<SaveResult>(`api/collections/${colName}/entries`, {
+      ? await api.requestJSON<SaveResult>(`${siteApi}collections/${colName}/entries`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug, locales: payloadLocales }),
       })
       : await api.requestJSON<SaveResult>(
-        `api/collections/${colName}/entries/${encodeURIComponent(slug)}/publish`,
+        `${siteApi}collections/${colName}/entries/${encodeURIComponent(slug)}/publish`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2272,7 +2288,7 @@ async function deleteCurrentEntry(): Promise<void> {
   try {
     const colName = state.collection.name;
     const res = await api.requestJSON<SaveResult>(
-      `api/collections/${encodeURIComponent(colName)}/entries/${encodeURIComponent(state.slug)}`,
+      `${siteApi}collections/${encodeURIComponent(colName)}/entries/${encodeURIComponent(state.slug)}`,
       { method: "DELETE" },
     );
     if (res.build?.ran && !res.build.ok) {
@@ -2369,6 +2385,9 @@ els.saveBtn.addEventListener("click", () => {
   void publishCurrent();
 });
 els.newEntryBtn.addEventListener("click", startNewEntry);
+els.siteSelect.addEventListener("change", () => {
+  location.search = `?site=${els.siteSelect.value}`;
+});
 els.authorSelect.addEventListener("change", () => {
   void chooseAuthor(els.authorSelect.value);
 });
