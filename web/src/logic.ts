@@ -212,44 +212,6 @@ export function filterEntries(
   });
 }
 
-export interface TextInsertResult {
-  readonly value: string;
-  readonly cursor: number;
-}
-
-export function insertAtCursor(
-  text: string,
-  start: number,
-  end: number,
-  snippet: string,
-): TextInsertResult {
-  const safeStart = Math.max(0, Math.min(start, text.length));
-  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
-  return {
-    value: text.slice(0, safeStart) + snippet + text.slice(safeEnd),
-    cursor: safeStart + snippet.length,
-  };
-}
-
-export function wrapSelection(
-  text: string,
-  start: number,
-  end: number,
-  before: string,
-  after: string,
-  placeholder: string,
-): TextInsertResult {
-  const safeStart = Math.max(0, Math.min(start, text.length));
-  const safeEnd = Math.max(safeStart, Math.min(end, text.length));
-  const selected = text.slice(safeStart, safeEnd);
-  const inner = selected === "" ? placeholder : selected;
-  const wrapped = before + inner + after;
-  return {
-    value: text.slice(0, safeStart) + wrapped + text.slice(safeEnd),
-    cursor: safeStart + before.length + inner.length,
-  };
-}
-
 export function countChars(text: string): number {
   return [...text].length;
 }

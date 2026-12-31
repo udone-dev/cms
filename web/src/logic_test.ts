@@ -23,7 +23,6 @@ import {
   generateDefaultSlug,
   getCollectionLocales,
   getLocaleStatus,
-  insertAtCursor,
   newEntryDoc,
   normalizeDateInput,
   renderMarkdownPreview,
@@ -35,7 +34,6 @@ import {
   shareDuplicateFields,
   type Transport,
   type TransportResponse,
-  wrapSelection,
 } from "./logic.ts";
 import type { Collection, EntrySummary, Field, Schema } from "./types.ts";
 
@@ -327,31 +325,6 @@ test("filterEntries matches summary, slug, and drafts-only flag", () => {
   }
 });
 
-test("insertAtCursor inserts and replaces text with updated caret position", () => {
-  const cases = [
-    {
-      text: "Hello world",
-      start: 5,
-      end: 5,
-      snippet: "![img](/uploads/a.png)",
-      expected: { value: "Hello![img](/uploads/a.png) world", cursor: 27 },
-    },
-    {
-      text: "Hello old world",
-      start: 6,
-      end: 9,
-      snippet: "new",
-      expected: { value: "Hello new world", cursor: 9 },
-    },
-  ] as const;
-
-  for (const c of cases) {
-    const actual = insertAtCursor(c.text, c.start, c.end, c.snippet);
-
-    assertEquals(actual, c.expected);
-  }
-});
-
 test("getLocaleStatus prioritizes draft over published and defaults to missing", () => {
   const cases = [
     { locale: "ja", published: ["ja"], drafted: ["ja"], expected: "draft" },
@@ -616,35 +589,6 @@ test("newEntryDoc names the writer in authors fields only", () => {
     { me: "jiro", expected: {} },
   ];
   for (const c of cases) assertEquals(newEntryDoc(fields, authors, c.me), c.expected);
-});
-
-test("wrapSelection wraps selection or inserts placeholder", () => {
-  const cases = [
-    {
-      text: "Hello world",
-      start: 6,
-      end: 11,
-      before: "**",
-      after: "**",
-      placeholder: "bold",
-      expected: { value: "Hello **world**", cursor: 13 },
-    },
-    {
-      text: "Hello ",
-      start: 6,
-      end: 6,
-      before: "`",
-      after: "`",
-      placeholder: "code",
-      expected: { value: "Hello `code`", cursor: 11 },
-    },
-  ] as const;
-
-  for (const c of cases) {
-    const actual = wrapSelection(c.text, c.start, c.end, c.before, c.after, c.placeholder);
-
-    assertEquals(actual, c.expected);
-  }
 });
 
 test("countChars counts Unicode code points accurately", () => {
