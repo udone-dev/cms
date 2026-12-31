@@ -73,6 +73,18 @@ func readSchema(path string) (*schema.Schema, error) {
 	return sch, nil
 }
 
+// parseFlags parses args, which are flags alone. The flag package stops at anything
+// else, so in "serve site -auth" it would leave -auth unread and say nothing.
+func parseFlags(fs *flag.FlagSet, args []string) error {
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q; run \"%s -h\" for the flags", fs.Arg(0), fs.Name())
+	}
+	return nil
+}
+
 func runTypes(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("udonecms types", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -80,7 +92,7 @@ func runTypes(args []string, stdout, stderr io.Writer) error {
 	rootDir := fs.String("root", ".", "site repository root directory")
 	configRel := fs.String("config", "admin/config.yml", "path to CMS config relative to -root")
 	outPath := fs.String("out", "", "output file path (writes to stdout when empty)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
@@ -187,7 +199,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	smtpPass := fs.String("smtp-pass", "", "SMTP password")
 	smtpFrom := fs.String("smtp-from", "", "SMTP From address")
 
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 

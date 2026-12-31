@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -1088,12 +1089,17 @@ func TestNewPreviewHandler(t *testing.T) {
 	signedIn := &fakeAuth{user: &auth.User{ID: "u1"}, token: testSession}
 	tests := map[string]struct {
 		auth       sessionAuthenticator
+		host       string // 127.0.0.1 with a port unless given
 		target     string
 		cookie     string
 		wantStatus int
 		wantBody   string
 	}{
 		"open":                 {target: "/", wantStatus: http.StatusOK, wantBody: "built page"},
+		"by name":              {host: "localhost:50123", target: "/", wantStatus: http.StatusOK, wantBody: "built page"},
+		"by IPv6 address":      {host: "[::1]:50123", target: "/", wantStatus: http.StatusOK, wantBody: "built page"},
+		"another host":         {host: "evil.example:50123", target: "/", wantStatus: http.StatusForbidden, wantBody: "forbidden host"},
+		"another, signed in":   {auth: signedIn, host: "evil.example:50123", target: "/", cookie: testSession, wantStatus: http.StatusForbidden, wantBody: "forbidden host"},
 		"open, file outside":   {target: "/../secret.txt", wantStatus: http.StatusNotFound},
 		"signed in":            {auth: signedIn, target: "/", cookie: testSession, wantStatus: http.StatusOK, wantBody: "built page"},
 		"no cookie":            {auth: signedIn, target: "/", wantStatus: http.StatusUnauthorized},
@@ -1104,6 +1110,7 @@ func TestNewPreviewHandler(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.target, nil)
+			req.Host = cmp.Or(tt.host, "127.0.0.1:50123")
 			if tt.cookie != "" {
 				addSession(req, tt.cookie)
 			}
