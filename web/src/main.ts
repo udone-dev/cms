@@ -108,7 +108,7 @@ const api = new ApiClient();
 /** Of this site, once it is known which it is. */
 let drafts = new Drafts(localStorage, "");
 
-const localAuthorKey = "udonecms:author";
+let localAuthorKey = "udonecms:author";
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -390,6 +390,7 @@ function openSite({ siteId, sites }: HealthResponse): string {
   });
   if (!sites.includes(site)) throw new Error(`There is no site ${site} here. Choose one of the list.`);
   siteApi = `api/${site}/`;
+  localAuthorKey += `:${site}`; // each site has authors of its own
   return site;
 }
 
