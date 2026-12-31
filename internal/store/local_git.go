@@ -651,10 +651,15 @@ func (s *LocalGitStore) buildOrRestore(ctx context.Context, snaps []fileSnapshot
 	return build
 }
 
+// finishLimit is how long a commit, or its undoing, may take once whoever asked for
+// it has left: a hook that hangs must not keep the store locked for ever.
+const finishLimit = 5 * time.Minute
+
 // rollBack undoes a change of relPaths that Git did not commit, in the built site
 // too if it was built with the change.
 func (s *LocalGitStore) rollBack(ctx context.Context, snaps []fileSnapshot, relPaths []string, build BuildResult) error {
-	ctx = context.WithoutCancel(ctx) // half undone is worse than late
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishLimit) // half undone is worse than late
+	defer cancel()
 	err := errors.Join(s.restoreSnapshots(snaps), s.unstage(ctx, relPaths))
 	if build.Ran {
 		if again := s.runBuildIn(ctx, s.rootDir); !again.OK {
@@ -670,7 +675,9 @@ func (s *LocalGitStore) commitAndPush(ctx context.Context, stage stageCommand, r
 	}
 	// Whoever asked may leave meanwhile, and a commit that is made must not be taken
 	// for one that failed.
-	sha, err := s.gitCommit(context.WithoutCancel(ctx), stage, relPaths, message)
+	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishLimit)
+	defer cancel()
+	sha, err := s.gitCommit(commitCtx, stage, relPaths, message)
 	if err != nil {
 		return "", false, "", err
 	}
@@ -756,6 +763,7 @@ func (s *LocalGitStore) unstage(ctx context.Context, relPaths []string) error {
 func (s *LocalGitStore) execGit(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = s.rootDir
+	cmd.WaitDelay = 5 * time.Second // a hook may outlive Git and hold its output open
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -660,27 +661,35 @@ func TestLocalGitStore_DeleteEntry_LeftDuringCommit(t *testing.T) {
 	seedCompanyEntry(t, dir)
 	commitAll(t, dir)
 	hook := refuseCommits(t, dir)
-	started := filepath.Join(filepath.Dir(hook), "started")
-	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\ntouch '"+filepath.ToSlash(started)+"'\nsleep 1\n"), 0o755))
+	started, left := hook+"-started", hook+"-left"
+	require.NoError(t, os.WriteFile(hook, []byte(fmt.Sprintf("#!/bin/sh\ntouch '%s'\nuntil [ -e '%s' ]; do sleep 0.1; done\n",
+		filepath.ToSlash(started), filepath.ToSlash(left))), 0o755))
 	sch := testSchema()
 	sch.Collections[0].Delete = true
 	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
 	ctx, leave := context.WithCancel(testContext(t))
 	defer leave()
+	type result struct {
+		res *SaveResult
+		err error
+	}
+	deleted := make(chan result, 1)
+
 	go func() {
-		for ctx.Err() == nil {
-			if _, err := os.Stat(started); err == nil {
-				leave()
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		res, err := s.DeleteEntry(ctx, "company", "index")
+		deleted <- result{res, err}
 	}()
+	begun := assert.Eventually(t, func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond, "the hook is not run")
+	leave()
+	require.NoError(t, os.WriteFile(left, nil, 0o600)) // lets the hook end, whatever came before
+	got := <-deleted
 
-	res, err := s.DeleteEntry(ctx, "company", "index")
-
-	require.NoError(t, err)
-	require.Error(t, ctx.Err(), "left before the end")
-	assert.NotEmpty(t, res.Commit)
+	require.True(t, begun)
+	require.NoError(t, got.err)
+	assert.NotEmpty(t, got.res.Commit)
 	assert.NoFileExists(t, filepath.Join(dir, companyJA))
 	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
 }

@@ -29,6 +29,7 @@ import {
   shareDuplicateFields,
   swapCompareLocales,
   switchActiveLocale,
+  drawnAs,
   openingLocale,
   withDrafts,
   switchCompareLocale,
@@ -745,7 +746,7 @@ function renderEntries(): void {
         el(
           "div",
           { class: "entry-item-text" },
-          el("span", { lang: languageOf(entry.locales?.[0] ?? "") }, entry.summary || entry.slug),
+          el("span", { lang: drawnAs(entry.locales?.[0] ?? "", configLanguage) }, entry.summary || entry.slug),
           note === "" ? null : el("span", { class: "entry-item-date" }, note),
         ),
         entry.hasDraft ? el("span", { class: "badge draft" }, "Draft") : null,
@@ -763,14 +764,6 @@ function noteOf({ date = "", locales = [] }: EntrySummary): string {
 
 /** The language of labels and hints, which are the same whatever is edited. */
 const configLanguage = document.documentElement.lang;
-
-/**
- * The language to draw the characters of a locale in: 直 is not the same in
- * Japanese and Chinese. Others may quote Japanese, so they are drawn as the page is.
- */
-function languageOf(locale: string): string {
-  return /^(zh|ko)(?![a-z])/i.test(locale) ? locale.replaceAll("_", "-") : configLanguage;
-}
 
 /** The language to edit in, which an entry that does not have it may open without. */
 let chosenLocale = "default";
@@ -1027,7 +1020,7 @@ function renderReferenceFieldCard(
       : toStringValue(val);
     body = el("p", { class: text === "" ? "ref-value muted" : "ref-value" }, text || "—");
   }
-  body.lang = languageOf(refLoc);
+  body.lang = drawnAs(refLoc, configLanguage);
 
   return el("div", { class: "compare-ref-card" }, head, body);
 }
@@ -1214,7 +1207,7 @@ function renderEditor(): void {
   const col = state.collection;
   if (col === null) return;
   const doc = ensureLocaleDoc(state.activeLocale);
-  for (const shown of [els.form, els.entryTitle, els.topbarTitle]) shown.lang = languageOf(state.activeLocale);
+  for (const shown of [els.form, els.entryTitle, els.topbarTitle]) shown.lang = drawnAs(state.activeLocale, configLanguage);
 
   const heading = toStringValue(doc.title) || state.slug || col.name;
   els.entryTitle.textContent = heading;
