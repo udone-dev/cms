@@ -10,10 +10,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +78,7 @@ func NewService(cfg Config) (*Service, error) {
 	if cfg.Origin == "" {
 		return nil, fmt.Errorf("auth: origin must not be empty")
 	}
+	origin := strings.TrimRight(cfg.Origin, "/")
 	parsed, err := url.Parse(cfg.Origin)
 	if err != nil {
 		return nil, fmt.Errorf("auth: parse origin %q: %w", cfg.Origin, err)
@@ -98,7 +99,7 @@ func NewService(cfg Config) (*Service, error) {
 	wa, err := webauthn.New(&webauthn.Config{
 		RPDisplayName: displayName,
 		RPID:          rpID,
-		RPOrigins:     []string{strings.TrimRight(cfg.Origin, "/")},
+		RPOrigins:     []string{origin},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("auth: init webauthn: %w", err)
@@ -106,7 +107,7 @@ func NewService(cfg Config) (*Service, error) {
 
 	logger := cfg.Logger
 	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		logger = slog.New(slog.DiscardHandler)
 	}
 	mailer := cfg.Mailer
 	if mailer == nil {
@@ -119,7 +120,7 @@ func NewService(cfg Config) (*Service, error) {
 
 	return &Service{
 		db:       cfg.DB,
-		origin:   strings.TrimRight(cfg.Origin, "/"),
+		origin:   origin,
 		webauthn: wa,
 		mailer:   mailer,
 		logger:   logger,
@@ -131,7 +132,7 @@ func NewService(cfg Config) (*Service, error) {
 // EnsureUser inserts a user for email if absent and returns the stored User.
 func (s *Service) EnsureUser(ctx context.Context, email, role string) (*User, error) {
 	normalized := normalizeEmail(email)
-	if normalized == "" || !strings.Contains(normalized, "@") {
+	if !strings.Contains(normalized, "@") {
 		return nil, fmt.Errorf("auth: invalid email %q", email)
 	}
 	if role == "" {
@@ -146,12 +147,8 @@ func (s *Service) EnsureUser(ctx context.Context, email, role string) (*User, er
 		return nil, fmt.Errorf("auth: query user: %w", err)
 	}
 
-	id, err := randomToken(16)
-	if err != nil {
-		return nil, err
-	}
 	u := &User{
-		ID:        id,
+		ID:        randomToken(16),
 		Email:     normalized,
 		Role:      role,
 		CreatedAt: s.now().Unix(),
@@ -181,7 +178,7 @@ func (s *Service) SetAuthor(ctx context.Context, userID, author string) error {
 // Unknown emails return nil to avoid account enumeration.
 func (s *Service) RequestMagicLink(ctx context.Context, email string) error {
 	normalized := normalizeEmail(email)
-	if normalized == "" || !strings.Contains(normalized, "@") {
+	if !strings.Contains(normalized, "@") {
 		return fmt.Errorf("auth: invalid email")
 	}
 	if !s.allowRate(normalized) {
@@ -196,15 +193,10 @@ func (s *Service) RequestMagicLink(ctx context.Context, email string) error {
 		return fmt.Errorf("auth: lookup user: %w", err)
 	}
 
-	rawToken, err := randomToken(32)
-	if err != nil {
-		return err
-	}
-	hash := hashToken(rawToken)
-	expires := s.now().Add(magicLinkTTL).Unix()
+	rawToken := randomToken(32)
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO magic_links (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
-		hash, u.ID, expires,
+		hashToken(rawToken), u.ID, s.now().Add(magicLinkTTL).Unix(),
 	); err != nil {
 		return fmt.Errorf("auth: store magic link: %w", err)
 	}
@@ -260,15 +252,12 @@ func (s *Service) VerifyMagicLink(ctx context.Context, rawToken string) (session
 		return "", nil, fmt.Errorf("auth: consume magic link: %w", err)
 	}
 
-	u := &User{}
-	if err := tx.QueryRowContext(ctx,
-		`SELECT id, email, role, author, created_at FROM users WHERE id = ?`,
-		userID,
-	).Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt); err != nil {
+	u, err := scanUser(tx.QueryRowContext(ctx, selectUser+`WHERE id = ?`, userID))
+	if err != nil {
 		return "", nil, fmt.Errorf("auth: load user: %w", err)
 	}
 
-	sessToken, err := s.createSessionTx(ctx, tx, u.ID, now)
+	sessToken, err := s.createSession(ctx, tx, u.ID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -336,47 +325,34 @@ type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func (s *Service) insertSession(ctx context.Context, exec sqlExecer, userID string, nowUnix int64) (string, error) {
-	raw, err := randomToken(32)
-	if err != nil {
-		return "", err
-	}
+// createSession stores a session for userID through exec, the database or a transaction,
+// and returns its raw token.
+func (s *Service) createSession(ctx context.Context, exec sqlExecer, userID string) (string, error) {
+	raw := randomToken(32)
+	now := s.now()
 	if _, err := exec.ExecContext(ctx,
 		`INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
-		hashToken(raw), userID, s.now().Add(sessionTTL).Unix(), nowUnix,
+		hashToken(raw), userID, now.Add(sessionTTL).Unix(), now.Unix(),
 	); err != nil {
 		return "", fmt.Errorf("auth: insert session: %w", err)
 	}
 	return raw, nil
 }
 
-func (s *Service) createSession(ctx context.Context, userID string) (string, error) {
-	return s.insertSession(ctx, s.db, userID, s.now().Unix())
-}
-
-func (s *Service) createSessionTx(ctx context.Context, tx *sql.Tx, userID string, nowUnix int64) (string, error) {
-	return s.insertSession(ctx, tx, userID, nowUnix)
-}
-
 func (s *Service) userByEmail(ctx context.Context, email string) (*User, error) {
-	var u User
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, email, role, author, created_at FROM users WHERE email = ?`,
-		email,
-	).Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return &u, nil
+	return scanUser(s.db.QueryRowContext(ctx, selectUser+`WHERE email = ?`, email))
 }
 
 func (s *Service) userByID(ctx context.Context, id string) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, selectUser+`WHERE id = ?`, id))
+}
+
+// selectUser reads the columns scanUser expects.
+const selectUser = `SELECT id, email, role, author, created_at FROM users `
+
+func scanUser(row *sql.Row) (*User, error) {
 	var u User
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, email, role, author, created_at FROM users WHERE id = ?`,
-		id,
-	).Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt)
-	if err != nil {
+	if err := row.Scan(&u.ID, &u.Email, &u.Role, &u.Author, &u.CreatedAt); err != nil {
 		return nil, err
 	}
 	return &u, nil
@@ -388,13 +364,7 @@ func (s *Service) allowRate(key string) bool {
 
 	now := s.now()
 	cutoff := now.Add(-rateLimitSpan)
-	prev := s.rates[key]
-	kept := prev[:0]
-	for _, ts := range prev {
-		if ts.After(cutoff) {
-			kept = append(kept, ts)
-		}
-	}
+	kept := slices.DeleteFunc(s.rates[key], func(ts time.Time) bool { return !ts.After(cutoff) })
 	if len(kept) >= rateLimitMax {
 		s.rates[key] = kept
 		return false
@@ -407,12 +377,10 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-func randomToken(bytesLen int) (string, error) {
+func randomToken(bytesLen int) string {
 	buf := make([]byte, bytesLen)
-	if _, err := rand.Read(buf); err != nil {
-		return "", fmt.Errorf("auth: generate random bytes: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(buf), nil
+	rand.Read(buf) // never fails: crypto/rand ends the program instead
+	return base64.RawURLEncoding.EncodeToString(buf)
 }
 
 func hashToken(raw string) string {

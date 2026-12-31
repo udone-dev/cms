@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/smtp"
 	"strings"
@@ -25,11 +24,11 @@ var _ Mailer = (*LogMailer)(nil)
 func (m *LogMailer) SendMagicLink(_ context.Context, email, link string) error {
 	logger := m.Logger
 	if logger == nil {
-		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+		logger = slog.New(slog.DiscardHandler)
 	}
 	logger.Info("magic link issued",
-		"email", sanitizeLog(email),
-		"link", sanitizeLog(link),
+		"email", stripNewlines(email),
+		"link", stripNewlines(link),
 	)
 	return nil
 }
@@ -75,8 +74,8 @@ func (m *SMTPMailer) SendMagicLink(ctx context.Context, email, link string) erro
 		auth = smtp.PlainAuth("", m.cfg.User, m.cfg.Pass, m.cfg.Host)
 	}
 	msg := strings.Join([]string{
-		fmt.Sprintf("From: %s", sanitizeLog(m.cfg.From)),
-		fmt.Sprintf("To: %s", sanitizeLog(email)),
+		"From: " + stripNewlines(m.cfg.From),
+		"To: " + stripNewlines(email),
 		"Subject: Sign in to Udone CMS",
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=utf-8",
@@ -92,7 +91,8 @@ func (m *SMTPMailer) SendMagicLink(ctx context.Context, email, link string) erro
 	return nil
 }
 
-func sanitizeLog(s string) string {
+// stripNewlines keeps s from starting a new log line or mail header.
+func stripNewlines(s string) string {
 	s = strings.ReplaceAll(s, "\r", "")
 	s = strings.ReplaceAll(s, "\n", "")
 	return s
