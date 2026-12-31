@@ -8,7 +8,7 @@ A lightweight, standalone Go single-binary CMS designed for static sites and the
 - Keeps **drafts in the browser** as you type, and nowhere else until you publish or share them.
 - In a site built with [Udone](https://udone.dev), shows the entry **on the site's own page as you type**, beside the editor, with nothing to add to the site.
 - Runs any configured build command on publish/draft-preview (e.g. `udone build`).
-- Embeds an admin UI built with [Udone](https://udone.dev) (browser-native CommonMark/GFM preview via `marked` + `DOMPurify`) directly in the Go binary — no Deno, Node.js, external database, or Docker required.
+- Embeds an admin UI built with [Udone](https://udone.dev) (Markdown that is styled as you type, with [CodeMirror](https://codemirror.net)) directly in the Go binary — no Deno, Node.js, external database, or Docker required.
 
 ## Install
 
@@ -61,7 +61,9 @@ What you write is kept in this browser at each keystroke, new entries too: go to
 
 ## The live page
 
-The page of the open entry can be beside the editor, in the site's own design, and follow what you type. The site shows it with its own components, so there is nothing to build: give the site a page that shows drafts, and name it:
+The page of the open entry can be beside the editor, in the site's own design, and follow what you type. The site shows it with its own components, so there is nothing to build. Drag its edge to change its width; Ctrl+P hides and shows it. Without one, the editor has a plain preview of the Markdown in its place.
+
+Give the site a page that shows drafts, and name it:
 
 ```yaml
 site_url: https://example.com
@@ -153,7 +155,7 @@ To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.js
 - `internal/auth` — Magic-link tokens, sessions, rate limiting, SMTP/Log mailers, and WebAuthn Passkeys.
 - `internal/store` — Front matter codec and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
 - `internal/server` — JSON API, CSRF guard, session middleware, embedded admin UI, `/preview/`, and `/draft-preview/`.
-- `web/` — Strict TypeScript + semantic CSS admin UI (`marked` + `DOMPurify` in-browser preview), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
+- `web/` — Strict TypeScript + semantic CSS admin UI (CodeMirror to write Markdown; `marked` + `DOMPurify` to preview it), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
 - `internal/ui` — Built admin UI assets embedded into the binary via `go:embed`.
 - `cmd/udonecms` — CLI entrypoint with graceful shutdown.
 

@@ -1,0 +1,80 @@
+{
+  "@codemirror/commands@6.11.2/dist/index.js": {
+    "names": [
+      "history",
+      "historyKeymap",
+      "insertNewline",
+      "standardKeymap"
+    ]
+  },
+  "@codemirror/language@6.13.1/dist/index.js": {
+    "names": [
+      "IndentContext",
+      "Language",
+      "defineLanguageFacet",
+      "getIndentUnit",
+      "getIndentation",
+      "indentString",
+      "indentUnit",
+      "languageDataProp",
+      "matchBrackets",
+      "syntaxTree"
+    ]
+  },
+  "@codemirror/search@6.7.3/dist/index.js": {
+    "names": [
+      "search",
+      "searchKeymap"
+    ]
+  },
+  "@codemirror/state@6.7.6/dist/index.js": {
+    "names": [
+      "Annotation",
+      "ChangeDesc",
+      "ChangeSet",
+      "CharCategory",
+      "EditorSelection",
+      "EditorState",
+      "Facet",
+      "MapMode",
+      "Prec",
+      "RangeSet",
+      "RangeSetBuilder",
+      "RangeValue",
+      "StateEffect",
+      "StateField",
+      "Text",
+      "Transaction",
+      "codePointAt",
+      "codePointSize",
+      "combineConfig",
+      "countColumn",
+      "findClusterBreak",
+      "findColumn",
+      "fromCodePoint"
+    ]
+  },
+  "@codemirror/streamparser@6.0.0/dist/index.js": {
+    "names": [
+      "StringStream"
+    ]
+  },
+  "@codemirror/view@6.44.5/dist/index.js": {
+    "names": [
+      "Decoration",
+      "Direction",
+      "EditorView",
+      "GutterMarker",
+      "ViewPlugin",
+      "WidgetType",
+      "getDialog",
+      "getPanel",
+      "gutter",
+      "keymap",
+      "logException",
+      "runScopeHandlers",
+      "showDialog",
+      "showPanel"
+    ]
+  }
+}

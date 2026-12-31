@@ -1,25 +1,90 @@
 {
-  "lock": "997e302f79284127",
+  "lock": "6cb14b3d04aedc09",
   "imports": {
+    "@codemirror/commands": "@codemirror/commands@6.11.2/dist/index.js",
+    "@codemirror/language": "@codemirror/language@6.13.1/dist/index.js",
+    "@codemirror/search": "@codemirror/search@6.7.3/dist/index.js",
+    "@codemirror/state": "@codemirror/state@6.7.6/dist/index.js",
+    "@codemirror/streamparser": "@codemirror/streamparser@6.0.0/dist/index.js",
+    "@codemirror/view": "@codemirror/view@6.44.5/dist/index.js",
+    "@lezer/common": "@lezer/common@1.5.7/dist/index.js",
+    "@lezer/highlight": "@lezer/highlight@1.2.5/dist/index.js",
+    "@lezer/markdown": "@lezer/markdown@1.8.3/dist/index.js",
+    "@marijn/find-cluster-break": "@marijn/find-cluster-break@1.0.4/src/index.js",
+    "crelt": "crelt@1.0.7/index.js",
     "dompurify": "dompurify@3.5.2/dist/purify.es.mjs",
-    "marked": "marked@18.4.2/lib/marked.esm.js"
+    "marked": "marked@18.4.2/lib/marked.esm.js",
+    "style-mod": "style-mod@4.1.5/src/style-mod.js",
+    "w3c-keyname": "w3c-keyname@2.2.8/index.js"
   },
   "integrity": {
+    "@codemirror/commands@6.11.2/dist/index.js": "sha384-LOPNjNSBsj5piFcalkSOFGfRgc1r8m2oMdyQ0jXm4+zg1vwYBMvZAd8Y4Orzl9aM",
+    "@codemirror/language@6.13.1/dist/index.js": "sha384-o6K3V7pwK8GFxdxGE+/+9Cr2RIU9FGkwVMwxYKv7s9DWrwb2Ir4DxqTusxkO010D",
+    "@codemirror/search@6.7.3/dist/index.js": "sha384-IRDavm0bp1lujanIufkTXr2rubPlg1qfHbkP/ad7yDte/dop5g9v/BPrEM+l7TRf",
+    "@codemirror/state@6.7.6/dist/index.js": "sha384-KBT5ZqzMbN/F7Ft7ov9c9IQ1UfA6zFbSiZwmDRx7fQj/mhvH7w4rP2DRBbC/ZKdG",
+    "@codemirror/streamparser@6.0.0/dist/index.js": "sha384-JG1cijbbJk0GrqjynFsPTz9kXTm8fhJ9VInqYOY8S8NF2lxWoMiNqvvWnfMYRVuH",
+    "@codemirror/view@6.44.5/dist/index.js": "sha384-IvAD4Ze3aNKx5nc9zWF4U9UwXDegXgGX6BXVgnFZ/cZLqPWcirJPt9Kn9ZL7kxqG",
+    "@lezer/common@1.5.7/dist/index.js": "sha384-93xsSm/QfiyXq+PEhzn9n3+0fnh4bxyk85fZrQZuX5pasU0fM2E6ZqlkBtVSGBxI",
+    "@lezer/highlight@1.2.5/dist/index.js": "sha384-AhSST8nABimpGBiyYoN2CKxmA2LyFJho0BGLMATR7ESGfe2mHayyvvgdEc2PMDp8",
+    "@lezer/markdown@1.8.3/dist/index.js": "sha384-gcT/FbS6LvZqPKR2NHAK4Q2w3CZzuuVOALYDLb/amQ1+HfMtnXogpgtKmn+XRy3b",
+    "@marijn/find-cluster-break@1.0.4/src/index.js": "sha384-3qpESVchJPJodISe+BPT1snhn0/XtmMvCPAGUZqPqo61tFgUQufDxHwZQxFrPE6i",
+    "crelt@1.0.7/index.js": "sha384-Zv+vWZxpHh0WqinsK/YBypu+VHkIkHuzucxn7FTYhwtEImUKC/p7nxkC9Xt4mUgL",
     "dompurify@3.5.2/dist/purify.es.mjs": "sha384-IKZnl91E4h2+QhvAFw90/iYDHYwY9tq+ig1GqpaZWFCMogZt9LTwLeIESRPYG0+W",
-    "marked@18.4.2/lib/marked.esm.js": "sha384-G9vf2OJs+NWDWZ4bS4CIQNQ/PYAnbRS6rORPEHsHDvhcgK71FgSrCLcfYGhzzF44"
+    "marked@18.4.2/lib/marked.esm.js": "sha384-G9vf2OJs+NWDWZ4bS4CIQNQ/PYAnbRS6rORPEHsHDvhcgK71FgSrCLcfYGhzzF44",
+    "style-mod@4.1.5/src/style-mod.js": "sha384-SPguF23/GQJQWGHr2WHmaDXV8tPC0It0ps8EtX+yTGrugcb2zeRQu9OoA3lUpqua",
+    "w3c-keyname@2.2.8/index.js": "sha384-1cLRGZ765v2w2cWNAbTW6QL/LIGcZsXoCv5mK85ze5/6X/PpExFxU1WvvzqSzr09"
   },
   "production": {
     "imports": {
+      "@codemirror/commands": "@codemirror/commands@6.11.2/dist/index.js",
+      "@codemirror/language": "@codemirror/language@6.13.1/dist/index.js",
+      "@codemirror/search": "@codemirror/search@6.7.3/dist/index.js",
+      "@codemirror/state": "@codemirror/state@6.7.6/dist/index.js",
+      "@codemirror/streamparser": "@codemirror/streamparser@6.0.0/dist/index.js",
+      "@codemirror/view": "@codemirror/view@6.44.5/dist/index.js",
+      "@lezer/common": "@lezer/common@1.5.7/dist/index.js",
+      "@lezer/highlight": "@lezer/highlight@1.2.5/dist/index.js",
+      "@lezer/markdown": "@lezer/markdown@1.8.3/dist/index.js",
+      "@marijn/find-cluster-break": "@marijn/find-cluster-break@1.0.4/src/index.js",
+      "crelt": "crelt@1.0.7/index.js",
       "dompurify": "dompurify@3.5.2/dist/purify.es.mjs",
-      "marked": "marked@18.4.2/lib/marked.esm.js"
+      "marked": "marked@18.4.2/lib/marked.esm.js",
+      "style-mod": "style-mod@4.1.5/src/style-mod.js",
+      "w3c-keyname": "w3c-keyname@2.2.8/index.js"
     },
     "integrity": {
+      "@codemirror/commands@6.11.2/dist/index.js": "sha384-LOPNjNSBsj5piFcalkSOFGfRgc1r8m2oMdyQ0jXm4+zg1vwYBMvZAd8Y4Orzl9aM",
+      "@codemirror/language@6.13.1/dist/index.js": "sha384-o6K3V7pwK8GFxdxGE+/+9Cr2RIU9FGkwVMwxYKv7s9DWrwb2Ir4DxqTusxkO010D",
+      "@codemirror/search@6.7.3/dist/index.js": "sha384-IRDavm0bp1lujanIufkTXr2rubPlg1qfHbkP/ad7yDte/dop5g9v/BPrEM+l7TRf",
+      "@codemirror/state@6.7.6/dist/index.js": "sha384-KBT5ZqzMbN/F7Ft7ov9c9IQ1UfA6zFbSiZwmDRx7fQj/mhvH7w4rP2DRBbC/ZKdG",
+      "@codemirror/streamparser@6.0.0/dist/index.js": "sha384-JG1cijbbJk0GrqjynFsPTz9kXTm8fhJ9VInqYOY8S8NF2lxWoMiNqvvWnfMYRVuH",
+      "@codemirror/view@6.44.5/dist/index.js": "sha384-IvAD4Ze3aNKx5nc9zWF4U9UwXDegXgGX6BXVgnFZ/cZLqPWcirJPt9Kn9ZL7kxqG",
+      "@lezer/common@1.5.7/dist/index.js": "sha384-93xsSm/QfiyXq+PEhzn9n3+0fnh4bxyk85fZrQZuX5pasU0fM2E6ZqlkBtVSGBxI",
+      "@lezer/highlight@1.2.5/dist/index.js": "sha384-AhSST8nABimpGBiyYoN2CKxmA2LyFJho0BGLMATR7ESGfe2mHayyvvgdEc2PMDp8",
+      "@lezer/markdown@1.8.3/dist/index.js": "sha384-gcT/FbS6LvZqPKR2NHAK4Q2w3CZzuuVOALYDLb/amQ1+HfMtnXogpgtKmn+XRy3b",
+      "@marijn/find-cluster-break@1.0.4/src/index.js": "sha384-3qpESVchJPJodISe+BPT1snhn0/XtmMvCPAGUZqPqo61tFgUQufDxHwZQxFrPE6i",
+      "crelt@1.0.7/index.js": "sha384-Zv+vWZxpHh0WqinsK/YBypu+VHkIkHuzucxn7FTYhwtEImUKC/p7nxkC9Xt4mUgL",
       "dompurify@3.5.2/dist/purify.es.mjs": "sha384-IKZnl91E4h2+QhvAFw90/iYDHYwY9tq+ig1GqpaZWFCMogZt9LTwLeIESRPYG0+W",
-      "marked@18.4.2/lib/marked.esm.js": "sha384-G9vf2OJs+NWDWZ4bS4CIQNQ/PYAnbRS6rORPEHsHDvhcgK71FgSrCLcfYGhzzF44"
+      "marked@18.4.2/lib/marked.esm.js": "sha384-G9vf2OJs+NWDWZ4bS4CIQNQ/PYAnbRS6rORPEHsHDvhcgK71FgSrCLcfYGhzzF44",
+      "style-mod@4.1.5/src/style-mod.js": "sha384-SPguF23/GQJQWGHr2WHmaDXV8tPC0It0ps8EtX+yTGrugcb2zeRQu9OoA3lUpqua",
+      "w3c-keyname@2.2.8/index.js": "sha384-1cLRGZ765v2w2cWNAbTW6QL/LIGcZsXoCv5mK85ze5/6X/PpExFxU1WvvzqSzr09"
     },
     "preload": [
+      "@codemirror/commands@6.11.2/dist/index.js",
+      "@codemirror/language@6.13.1/dist/index.js",
+      "@codemirror/search@6.7.3/dist/index.js",
+      "@codemirror/state@6.7.6/dist/index.js",
+      "@codemirror/streamparser@6.0.0/dist/index.js",
+      "@codemirror/view@6.44.5/dist/index.js",
+      "@lezer/common@1.5.7/dist/index.js",
+      "@lezer/highlight@1.2.5/dist/index.js",
+      "@lezer/markdown@1.8.3/dist/index.js",
+      "@marijn/find-cluster-break@1.0.4/src/index.js",
+      "crelt@1.0.7/index.js",
       "dompurify@3.5.2/dist/purify.es.mjs",
-      "marked@18.4.2/lib/marked.esm.js"
+      "marked@18.4.2/lib/marked.esm.js",
+      "style-mod@4.1.5/src/style-mod.js",
+      "w3c-keyname@2.2.8/index.js"
     ]
   }
 }

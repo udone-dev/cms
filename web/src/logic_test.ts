@@ -15,7 +15,6 @@ import {
   withDrafts,
   bytesToBase64url,
   chooseDefaultCompareLocale,
-  computeSyncedScrollTop,
   countChars,
   estimateReadingMinutes,
   extractMarkdownHeadings,
@@ -232,21 +231,6 @@ test("estimateReadingMinutes computes reading duration from character count", ()
 
   for (const c of cases) {
     const actual = estimateReadingMinutes(c.text);
-
-    assertEquals(actual, c.expected);
-  }
-});
-
-test("computeSyncedScrollTop maps source scroll ratio and handles non-scrollable panes", () => {
-  const cases = [
-    { scrollTop: 0, srcH: 1000, srcC: 400, dstH: 1600, dstC: 400, expected: 0 },
-    { scrollTop: 300, srcH: 1000, srcC: 400, dstH: 1600, dstC: 400, expected: 600 },
-    { scrollTop: 600, srcH: 1000, srcC: 400, dstH: 1600, dstC: 400, expected: 1200 },
-    { scrollTop: 100, srcH: 400, srcC: 400, dstH: 1600, dstC: 400, expected: 0 },
-  ] as const;
-
-  for (const c of cases) {
-    const actual = computeSyncedScrollTop(c.scrollTop, c.srcH, c.srcC, c.dstH, c.dstC);
 
     assertEquals(actual, c.expected);
   }

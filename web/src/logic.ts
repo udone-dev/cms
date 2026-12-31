@@ -156,20 +156,6 @@ export function estimateReadingMinutes(text: string): number {
   return Math.max(1, Math.ceil(chars / 500));
 }
 
-export function computeSyncedScrollTop(
-  sourceScrollTop: number,
-  sourceScrollHeight: number,
-  sourceClientHeight: number,
-  targetScrollHeight: number,
-  targetClientHeight: number,
-): number {
-  const sourceMax = sourceScrollHeight - sourceClientHeight;
-  const targetMax = targetScrollHeight - targetClientHeight;
-  if (sourceMax <= 0 || targetMax <= 0) return 0;
-  const ratio = Math.max(0, Math.min(1, sourceScrollTop / sourceMax));
-  return Math.round(ratio * targetMax);
-}
-
 export function getCollectionLocales(col: Collection, schema: Schema): readonly string[] {
   const locales = schema.i18n?.locales;
   if (col.i18n && locales && locales.length > 0) {
