@@ -577,6 +577,16 @@ func skipIfRoot(tb testing.TB) {
 	}
 }
 
+// refuseCommits has Git refuse every commit in dir while the hook it returns exists.
+func refuseCommits(tb testing.TB, dir string) string {
+	tb.Helper()
+	hooks := tb.TempDir()
+	runGit(tb, dir, "config", "core.hooksPath", filepath.ToSlash(hooks))
+	hook := filepath.Join(hooks, "pre-commit")
+	require.NoError(tb, os.WriteFile(hook, []byte("#!/bin/sh\necho hook-says-no\nexit 1\n"), 0o755))
+	return hook
+}
+
 // What was written stays when only the commit failed, and saving again commits it.
 func TestLocalGitStore_SaveEntry_CommitFailure(t *testing.T) {
 	t.Parallel()
@@ -584,10 +594,7 @@ func TestLocalGitStore_SaveEntry_CommitFailure(t *testing.T) {
 	dir := testGitRepo(t)
 	seedCompanyEntry(t, dir)
 	commitAll(t, dir)
-	hooks := t.TempDir()
-	runGit(t, dir, "config", "core.hooksPath", filepath.ToSlash(hooks))
-	hook := filepath.Join(hooks, "pre-commit")
-	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\necho hook-says-no\nexit 1\n"), 0o755))
+	hook := refuseCommits(t, dir)
 	s := testStore(t, Options{RootDir: dir, AutoCommit: true})
 	opened, err := s.GetEntry(ctx, "company", "index")
 	require.NoError(t, err)
@@ -677,6 +684,117 @@ func TestLocalGitStore_DeleteEntry(t *testing.T) {
 	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
 	assert.NoFileExists(t, filepath.Join(dir, companyJA))
 	assert.NoFileExists(t, filepath.Join(dir, companyEN))
+}
+
+// What someone staged by hand is theirs to commit.
+func TestLocalGitStore_CommitsOnlyItsFiles(t *testing.T) {
+	t.Parallel()
+	const slug, file = "a", "src/content/posts/a.md"
+	tests := map[string]struct {
+		do func(ctx context.Context, s *LocalGitStore) error
+	}{
+		"save": {do: func(ctx context.Context, s *LocalGitStore) error {
+			opened, err := s.GetEntry(ctx, "posts", slug)
+			if err != nil {
+				return err
+			}
+			_, err = s.SaveEntry(ctx, "posts", slug, post("New"), opened.Versions, false)
+			return err
+		}},
+		"save of what is there": {do: func(ctx context.Context, s *LocalGitStore) error {
+			_, err := s.SaveEntry(ctx, "posts", slug, post("Old"), nil, false)
+			return err
+		}},
+		"delete": {do: func(ctx context.Context, s *LocalGitStore) error {
+			_, err := s.DeleteEntry(ctx, "posts", slug)
+			return err
+		}},
+		"upload": {do: func(ctx context.Context, s *LocalGitStore) error {
+			_, err := s.SaveMedia(ctx, "a.png", []byte("png"))
+			return err
+		}},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := testGitRepo(t)
+			writeTestFile(t, dir, file, "---\ntitle: Old\n---\n")
+			writeTestFile(t, dir, "edited.txt", "before")
+			commitAll(t, dir)
+			writeTestFile(t, dir, "edited.txt", "after")
+			writeTestFile(t, dir, "new.txt", "new")
+			runGit(t, dir, "add", "edited.txt", "new.txt")
+			sch := testSchema()
+			sch.Collections[1].Delete = true
+			s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
+
+			require.NoError(t, tt.do(testContext(t), s))
+
+			assert.Equal(t, "M  edited.txt\nA  new.txt", runGit(t, dir, "status", "--porcelain"))
+		})
+	}
+}
+
+func TestLocalGitStore_DeleteEntry_NotInGit(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		track      func(tb testing.TB, dir string)
+		wantCommit bool
+	}{
+		"no language": {track: func(testing.TB, string) {}},
+		"one language": {
+			track: func(tb testing.TB, dir string) {
+				runGit(tb, dir, "add", companyJA)
+				runGit(tb, dir, "commit", "-m", "ja")
+			},
+			wantCommit: true,
+		},
+		"staged and not committed": {track: func(tb testing.TB, dir string) { runGit(tb, dir, "add", "-A") }},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := testGitRepo(t)
+			writeTestFile(t, dir, "README.md", "seed")
+			commitAll(t, dir)
+			seedCompanyEntry(t, dir)
+			tt.track(t, dir)
+			sch := testSchema()
+			sch.Collections[0].Delete = true
+			s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
+
+			res, err := s.DeleteEntry(testContext(t), "company", "index")
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantCommit, res.Commit != "")
+			assert.NoFileExists(t, filepath.Join(dir, companyJA))
+			assert.NoFileExists(t, filepath.Join(dir, companyEN))
+			assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
+		})
+	}
+}
+
+func TestLocalGitStore_DeleteEntry_CommitFailureRestoresFiles(t *testing.T) {
+	t.Parallel()
+	ctx := testContext(t)
+	dir := testGitRepo(t)
+	seedCompanyEntry(t, dir)
+	commitAll(t, dir)
+	hook := refuseCommits(t, dir)
+	sch := testSchema()
+	sch.Collections[0].Delete = true
+	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
+
+	_, err := s.DeleteEntry(ctx, "company", "index")
+	require.ErrorContains(t, err, "hook-says-no")
+	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
+
+	require.NoError(t, os.Remove(hook))
+	res, err := s.DeleteEntry(ctx, "company", "index")
+	require.NoError(t, err)
+	assert.NotEmpty(t, res.Commit)
 }
 
 func TestLocalGitStore_DeleteEntry_Rejected(t *testing.T) {
