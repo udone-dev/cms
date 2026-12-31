@@ -27,7 +27,10 @@ import (
 
 const (
 	maxMediaBytes     = 10 << 20 // 10 MiB
+	maxAuthBytes      = 4 << 10  // 4 KiB
+	maxPasskeyBytes   = 64 << 10 // 64 KiB
 	sessionCookieName = "udone_cms_session"
+	sessionMaxAge     = 7 * 24 * 3600 // seconds
 	csrfHeaderName    = "X-Requested-With"
 	csrfHeaderValue   = "udone-cms"
 	healthPath        = "/api/health"
@@ -84,8 +87,6 @@ type handler struct {
 	schema          *schema.Schema
 	store           contentStore
 	auth            authService
-	preview         bool
-	draftPreview    bool
 	previewURL      string
 	draftPreviewURL string
 	allowedOrigin   *originSpec
@@ -104,7 +105,10 @@ func parseOriginSpec(raw string) (*originSpec, error) {
 		return nil, fmt.Errorf("invalid origin %q", raw)
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil {
+		return nil, fmt.Errorf("invalid origin: %w", err)
+	}
+	if u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil, fmt.Errorf("invalid origin %q", raw)
 	}
 	host, port := splitHostPortDefault(u.Host, u.Scheme)
@@ -160,8 +164,6 @@ func New(cfg Config) (http.Handler, error) {
 		schema:          cfg.Schema,
 		store:           cfg.Store,
 		auth:            cfg.Auth,
-		preview:         previewURL != "",
-		draftPreview:    draftPreviewURL != "",
 		previewURL:      previewURL,
 		draftPreviewURL: draftPreviewURL,
 		allowedOrigin:   allowedOrigin,
@@ -174,15 +176,15 @@ func New(cfg Config) (http.Handler, error) {
 
 	// Auth routes
 	mux.HandleFunc("GET /api/auth/me", h.handleAuthMe)
-	mux.HandleFunc("PUT /api/auth/me/author", h.requireCSRF(h.requireAuth(h.handleSetAuthor)))
-	mux.HandleFunc("POST /api/auth/magic-link", h.requireCSRF(h.handleMagicLinkRequest))
+	mux.HandleFunc("PUT /api/auth/me/author", h.requireCSRF(h.requireAuthEnabled(h.requireAuth(h.handleSetAuthor))))
+	mux.HandleFunc("POST /api/auth/magic-link", h.requireCSRF(h.requireAuthEnabled(h.handleMagicLinkRequest)))
 	mux.HandleFunc("GET /api/auth/verify", h.handleMagicLinkVerify)
 	mux.HandleFunc("POST /api/auth/logout", h.requireCSRF(h.handleLogout))
-	mux.HandleFunc("POST /api/auth/users", h.requireCSRF(h.requireAdmin(h.handleInviteUser)))
-	mux.HandleFunc("POST /api/auth/passkey/register/begin", h.requireCSRF(h.requireAuth(h.handlePasskeyRegisterBegin)))
-	mux.HandleFunc("POST /api/auth/passkey/register/finish", h.requireCSRF(h.requireAuth(h.handlePasskeyRegisterFinish)))
-	mux.HandleFunc("POST /api/auth/passkey/login/begin", h.requireCSRF(h.handlePasskeyLoginBegin))
-	mux.HandleFunc("POST /api/auth/passkey/login/finish", h.requireCSRF(h.handlePasskeyLoginFinish))
+	mux.HandleFunc("POST /api/auth/users", h.requireCSRF(h.requireAuthEnabled(h.requireAdmin(h.handleInviteUser))))
+	mux.HandleFunc("POST /api/auth/passkey/register/begin", h.requireCSRF(h.requireAuthEnabled(h.requireAuth(h.handlePasskeyRegisterBegin))))
+	mux.HandleFunc("POST /api/auth/passkey/register/finish", h.requireCSRF(h.requireAuthEnabled(h.requireAuth(h.handlePasskeyRegisterFinish))))
+	mux.HandleFunc("POST /api/auth/passkey/login/begin", h.requireCSRF(h.requireAuthEnabled(h.handlePasskeyLoginBegin)))
+	mux.HandleFunc("POST /api/auth/passkey/login/finish", h.requireCSRF(h.requireAuthEnabled(h.handlePasskeyLoginFinish)))
 
 	// CMS content routes (protected when Auth != nil)
 	mux.HandleFunc("GET /api/schema", h.requireAuth(h.handleSchema))
@@ -192,25 +194,19 @@ func New(cfg Config) (http.Handler, error) {
 	mux.HandleFunc("PUT /api/collections/{collection}/entries/{slug}", h.requireCSRF(h.requireAuth(h.handleUpdateEntry)))
 	mux.HandleFunc("DELETE /api/collections/{collection}/entries/{slug}", h.requireCSRF(h.requireAuth(h.handleDeleteEntry)))
 	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/preview", h.requireCSRF(h.requireAuth(h.handlePreviewDraft)))
-	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/publish", h.requireCSRF(h.requireAuth(h.handlePublishEntry)))
+	mux.HandleFunc("POST /api/collections/{collection}/entries/{slug}/publish", h.requireCSRF(h.requireAuth(h.handleUpdateEntry)))
 	mux.HandleFunc("GET /api/media/{name}", h.requireAuth(h.handleGetMedia))
 	mux.HandleFunc("POST /api/media", h.requireCSRF(h.requireAuth(h.handleUploadMedia)))
 
 	if cfg.DistDir != "" {
 		previewFS := http.FileServerFS(os.DirFS(cfg.DistDir))
 		mux.Handle("/preview/", http.StripPrefix("/preview/", previewFS))
-		mux.HandleFunc("GET /preview", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/preview/", http.StatusMovedPermanently)
-		})
+		mux.Handle("GET /preview", http.RedirectHandler("/preview/", http.StatusMovedPermanently))
 	}
 	if cfg.DraftDistDir != "" {
 		draftFS := http.StripPrefix("/draft-preview/", http.FileServerFS(os.DirFS(cfg.DraftDistDir)))
-		mux.HandleFunc("/draft-preview/", h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
-			draftFS.ServeHTTP(w, r)
-		}))
-		mux.HandleFunc("GET /draft-preview", func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/draft-preview/", http.StatusMovedPermanently)
-		})
+		mux.HandleFunc("/draft-preview/", h.requireAuth(draftFS.ServeHTTP))
+		mux.Handle("GET /draft-preview", http.RedirectHandler("/draft-preview/", http.StatusMovedPermanently))
 	}
 
 	mux.Handle("/", withStaticMIME(http.FileServerFS(uiFS)))
@@ -235,7 +231,7 @@ func withStaticMIME(next http.Handler) http.Handler {
 func (h *handler) requireHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.allowedOrigin != nil && r.URL.Path != healthPath && !hostMatchesSpec(r.Host, h.allowedOrigin) {
-			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden host"})
+			h.refuse(w, http.StatusForbidden, "forbidden host")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -246,12 +242,12 @@ func (h *handler) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
 			if !originAllowed(origin, r.Host, h.allowedOrigin) {
-				h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden origin"})
+				h.refuse(w, http.StatusForbidden, "forbidden origin")
 				return
 			}
 		}
 		if r.Header.Get(csrfHeaderName) != csrfHeaderValue {
-			h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing csrf header"})
+			h.refuse(w, http.StatusForbidden, "missing csrf header")
 			return
 		}
 		next(w, r)
@@ -303,6 +299,17 @@ func originAllowed(origin, reqHost string, allowed *originSpec) bool {
 	return hostPortEquivalent(spec.host, spec.port, rh, rp)
 }
 
+// requireAuthEnabled guards the routes that have no meaning without accounts.
+func (h *handler) requireAuthEnabled(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.auth == nil {
+			h.refuse(w, http.StatusBadRequest, "auth is disabled")
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h.auth == nil {
@@ -311,7 +318,7 @@ func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		u, err := h.currentUser(r)
 		if err != nil {
-			h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			h.refuse(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		ctx := context.WithValue(r.Context(), ctxKeyUser{}, u)
@@ -321,12 +328,9 @@ func (h *handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 
 func (h *handler) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 	return h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
-		if h.auth != nil {
-			u := userFromContext(r.Context())
-			if u == nil || u.Role != "admin" {
-				h.writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin role required"})
-				return
-			}
+		if u := userFromContext(r.Context()); u == nil || u.Role != "admin" {
+			h.refuse(w, http.StatusForbidden, "admin role required")
+			return
 		}
 		next(w, r)
 	})
@@ -336,11 +340,12 @@ func (h *handler) currentUser(r *http.Request) (*auth.User, error) {
 	if h.auth == nil {
 		return nil, auth.ErrUnauthorized
 	}
-	c, err := r.Cookie(sessionCookieName)
-	if err != nil || c.Value == "" {
-		return nil, auth.ErrUnauthorized
+	u, err := sessionUser(r, h.auth)
+	if err != nil && !errors.Is(err, auth.ErrUnauthorized) {
+		// The caller only answers that nobody is signed in.
+		h.logger.Error("authenticate session failed", "err", err)
 	}
-	return h.auth.AuthenticateSession(r.Context(), c.Value)
+	return u, err
 }
 
 func userFromContext(ctx context.Context) *auth.User {
@@ -348,7 +353,7 @@ func userFromContext(ctx context.Context) *auth.User {
 	return u
 }
 
-func (h *handler) setSessionCookie(w http.ResponseWriter, token string) {
+func (h *handler) setSessionCookie(w http.ResponseWriter, token string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
@@ -356,24 +361,21 @@ func (h *handler) setSessionCookie(w http.ResponseWriter, token string) {
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   h.secureCookie,
-		MaxAge:   7 * 24 * 3600,
-	})
-}
-
-func (h *handler) clearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   h.secureCookie,
-		MaxAge:   -1,
+		MaxAge:   maxAge,
 	})
 }
 
 type sessionAuthenticator interface {
 	AuthenticateSession(ctx context.Context, rawToken string) (*auth.User, error)
+}
+
+// sessionUser returns the account of the session cookie of r.
+func sessionUser(r *http.Request, authSvc sessionAuthenticator) (*auth.User, error) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil || c.Value == "" {
+		return nil, auth.ErrUnauthorized
+	}
+	return authSvc.AuthenticateSession(r.Context(), c.Value)
 }
 
 // NewPreviewHandler returns a handler serving dir at root "/", guarded by authSvc when non-nil.
@@ -383,12 +385,7 @@ func NewPreviewHandler(dir string, authSvc sessionAuthenticator) http.Handler {
 		return fsHandler
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(sessionCookieName)
-		if err != nil || c.Value == "" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if _, err := authSvc.AuthenticateSession(r.Context(), c.Value); err != nil {
+		if _, err := sessionUser(r, authSvc); err != nil {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -400,8 +397,8 @@ func (h *handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	h.writeJSON(w, http.StatusOK, map[string]any{
 		"ok":              true,
 		"siteId":          h.siteID,
-		"preview":         h.preview,
-		"draftPreview":    h.draftPreview,
+		"preview":         h.previewURL != "",
+		"draftPreview":    h.draftPreviewURL != "",
 		"previewUrl":      h.previewURL,
 		"draftPreviewUrl": h.draftPreviewURL,
 		"auth":            h.auth != nil,
@@ -430,19 +427,15 @@ func (h *handler) handleAuthMe(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleSetAuthor(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
-		return
-	}
 	var body struct {
 		Author string `json:"author"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+	if err := decodeJSON(w, r, maxAuthBytes, &body); err != nil {
+		h.refuse(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if body.Author != "" && !h.schema.HasAuthor(body.Author) {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown author"})
+		h.refuse(w, http.StatusBadRequest, "unknown author")
 		return
 	}
 	if err := h.auth.SetAuthor(r.Context(), userFromContext(r.Context()).ID, body.Author); err != nil {
@@ -453,15 +446,11 @@ func (h *handler) handleSetAuthor(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handleMagicLinkRequest(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
-		return
-	}
 	var body struct {
 		Email string `json:"email"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+	if err := decodeJSON(w, r, maxAuthBytes, &body); err != nil {
+		h.refuse(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	if err := h.auth.RequestMagicLink(r.Context(), body.Email); err != nil {
@@ -479,10 +468,13 @@ func (h *handler) handleMagicLinkVerify(w http.ResponseWriter, r *http.Request) 
 	token := r.URL.Query().Get("token")
 	sess, _, err := h.auth.VerifyMagicLink(r.Context(), token)
 	if err != nil {
+		if !errors.Is(err, auth.ErrInvalidToken) {
+			h.logger.Error("verify magic link failed", "err", err)
+		}
 		http.Redirect(w, r, "/?authError=invalid_token", http.StatusFound)
 		return
 	}
-	h.setSessionCookie(w, sess)
+	h.setSessionCookie(w, sess, sessionMaxAge)
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -494,21 +486,17 @@ func (h *handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	h.clearSessionCookie(w)
+	h.setSessionCookie(w, "", -1)
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (h *handler) handleInviteUser(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
-		return
-	}
 	var body struct {
 		Email string `json:"email"`
 		Role  string `json:"role"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+	if err := decodeJSON(w, r, maxAuthBytes, &body); err != nil {
+		h.refuse(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	u, err := h.auth.EnsureUser(r.Context(), body.Email, body.Role)
@@ -520,10 +508,6 @@ func (h *handler) handleInviteUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
-		return
-	}
 	u := userFromContext(r.Context())
 	challengeID, options, err := h.auth.BeginPasskeyRegistration(r.Context(), u)
 	if err != nil {
@@ -537,30 +521,23 @@ func (h *handler) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *handler) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
-		return
-	}
 	u := userFromContext(r.Context())
 	challengeID := r.URL.Query().Get("challengeId")
 	name := r.URL.Query().Get("name")
+	r.Body = http.MaxBytesReader(w, r.Body, maxPasskeyBytes)
 	if err := h.auth.FinishPasskeyRegistration(r.Context(), u, challengeID, name, r); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (h *handler) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
-		return
-	}
 	var body struct {
 		Email string `json:"email"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+	if err := decodeJSON(w, r, maxAuthBytes, &body); err != nil && !errors.Is(err, io.EOF) {
+		h.refuse(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 	challengeID, options, err := h.auth.BeginPasskeyLogin(r.Context(), body.Email)
@@ -575,17 +552,14 @@ func (h *handler) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request
 }
 
 func (h *handler) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request) {
-	if h.auth == nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "auth is disabled"})
-		return
-	}
 	challengeID := r.URL.Query().Get("challengeId")
+	r.Body = http.MaxBytesReader(w, r.Body, maxPasskeyBytes)
 	sess, u, err := h.auth.FinishPasskeyLogin(r.Context(), challengeID, r)
 	if err != nil {
-		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	h.setSessionCookie(w, sess)
+	h.setSessionCookie(w, sess, sessionMaxAge)
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
 }
 
@@ -623,9 +597,8 @@ type savePayload struct {
 
 func (h *handler) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
 	col := r.PathValue("collection")
-	var payload savePayload
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+	payload, ok := h.decodeEntry(w, r)
+	if !ok {
 		return
 	}
 	res, err := h.store.SaveEntry(r.Context(), col, strings.TrimSpace(payload.Slug), payload.Locales, nil, true)
@@ -636,12 +609,12 @@ func (h *handler) handleCreateEntry(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusCreated, res)
 }
 
+// handleUpdateEntry also serves publish: to save an entry is to publish it.
 func (h *handler) handleUpdateEntry(w http.ResponseWriter, r *http.Request) {
 	col := r.PathValue("collection")
 	slug := r.PathValue("slug")
-	var payload savePayload
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+	payload, ok := h.decodeEntry(w, r)
+	if !ok {
 		return
 	}
 	res, err := h.store.SaveEntry(r.Context(), col, slug, payload.Locales, payload.From, false)
@@ -665,8 +638,8 @@ func (h *handler) handleDeleteEntry(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) decodeEntry(w http.ResponseWriter, r *http.Request) (savePayload, bool) {
 	var payload savePayload
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMediaBytes)).Decode(&payload); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json payload"})
+	if err := decodeJSON(w, r, maxMediaBytes, &payload); err != nil {
+		h.refuse(w, http.StatusBadRequest, "invalid json payload")
 		return savePayload{}, false
 	}
 	return payload, true
@@ -694,21 +667,6 @@ func (h *handler) handlePreviewDraft(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *handler) handlePublishEntry(w http.ResponseWriter, r *http.Request) {
-	col := r.PathValue("collection")
-	slug := r.PathValue("slug")
-	payload, ok := h.decodeEntry(w, r)
-	if !ok {
-		return
-	}
-	res, err := h.store.SaveEntry(r.Context(), col, slug, payload.Locales, payload.From, false)
-	if err != nil {
-		h.writeError(w, err)
-		return
-	}
-	h.writeJSON(w, http.StatusOK, res)
-}
-
 func (h *handler) handleGetMedia(w http.ResponseWriter, r *http.Request) {
 	data, err := h.store.GetMedia(r.Context(), r.PathValue("name"))
 	if err != nil {
@@ -727,12 +685,12 @@ func (h *handler) handleGetMedia(w http.ResponseWriter, r *http.Request) {
 func (h *handler) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxMediaBytes)
 	if err := r.ParseMultipartForm(maxMediaBytes); err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart upload"})
+		h.refuse(w, http.StatusBadRequest, "invalid multipart upload")
 		return
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing file field"})
+		h.refuse(w, http.StatusBadRequest, "missing file field")
 		return
 	}
 	defer func() {
@@ -743,7 +701,7 @@ func (h *handler) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 
 	data, err := io.ReadAll(file)
 	if err != nil {
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "read upload failed"})
+		h.refuse(w, http.StatusBadRequest, "read upload failed")
 		return
 	}
 	publicURL, err := h.store.SaveMedia(r.Context(), header.Filename, data)
@@ -754,24 +712,32 @@ func (h *handler) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusCreated, map[string]string{"url": publicURL})
 }
 
+func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) error {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(v)
+}
+
 func (h *handler) writeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, auth.ErrUnauthorized):
-		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, auth.ErrRateLimited):
-		h.writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, auth.ErrInvalidToken), errors.Is(err, store.ErrInvalidSlug), errors.Is(err, schema.ErrValidation):
-		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrNotFound):
-		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrChanged):
-		h.writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotAllowed):
-		h.writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		h.refuse(w, http.StatusForbidden, err.Error())
 	default:
 		h.logger.Error("request failed", "err", err)
-		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+		h.refuse(w, http.StatusInternalServerError, "internal server error")
 	}
+}
+
+func (h *handler) refuse(w http.ResponseWriter, status int, message string) {
+	h.writeJSON(w, status, map[string]string{"error": message})
 }
 
 func (h *handler) writeJSON(w http.ResponseWriter, status int, v any) {
