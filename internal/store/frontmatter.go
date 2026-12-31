@@ -4,7 +4,8 @@ package store
 import (
 	"bytes"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,29 +20,21 @@ func ParseDocument(raw []byte) (map[string]any, string, error) {
 	if !strings.HasPrefix(normalized, "---\n") {
 		return map[string]any{}, strings.TrimSpace(normalized), nil
 	}
-	rest := normalized[len("---\n"):]
-	idx := strings.Index(rest, "\n---\n")
-	bodyStart := 0
-	fmText := ""
-	if idx >= 0 {
-		fmText = rest[:idx]
-		bodyStart = idx + len("\n---\n")
-	} else if strings.HasSuffix(rest, "\n---") {
-		fmText = strings.TrimSuffix(rest, "\n---")
-		bodyStart = len(rest)
-	} else {
-		return nil, "", fmt.Errorf("front matter opening delimiter has no closing delimiter")
+	// The line break stays, as with no fields the closing delimiter follows it at once.
+	fmText, body, ok := strings.Cut(normalized[len("---"):], "\n---\n")
+	if !ok {
+		if fmText, ok = strings.CutSuffix(fmText, "\n---"); !ok {
+			return nil, "", fmt.Errorf("front matter opening delimiter has no closing delimiter")
+		}
 	}
 
-	fields := make(map[string]any)
-	if strings.TrimSpace(fmText) != "" {
+	var fields map[string]any
+	if strings.TrimSpace(fmText) != "" { // YAML takes no line of only tabs
 		if err := yaml.Unmarshal([]byte(fmText), &fields); err != nil {
 			return nil, "", fmt.Errorf("parse front matter yaml: %w", err)
 		}
 	}
-	fields = normalizeMap(fields)
-	body := strings.TrimSpace(rest[bodyStart:])
-	return fields, body, nil
+	return normalizeMap(fields), strings.TrimSpace(body), nil
 }
 
 func normalizeMap(in map[string]any) map[string]any {
@@ -53,14 +46,16 @@ func normalizeMap(in map[string]any) map[string]any {
 }
 
 // normalizeValue recursively converts yaml.v3 time.Time values to ISO date/datetime
-// strings and coerces map keys to strings for clean JSON round-tripping.
+// strings, for clean JSON round-tripping.
 func normalizeValue(v any) any {
 	switch x := v.(type) {
 	case time.Time:
-		if x.Hour() == 0 && x.Minute() == 0 && x.Second() == 0 && x.Nanosecond() == 0 {
+		// A date alone is read as midnight UTC; midnight elsewhere is a time.
+		_, offset := x.Zone()
+		if offset == 0 && x.Hour() == 0 && x.Minute() == 0 && x.Second() == 0 && x.Nanosecond() == 0 {
 			return x.Format("2006-01-02")
 		}
-		return x.Format(time.RFC3339)
+		return x.Format(time.RFC3339Nano)
 	case map[string]any:
 		return normalizeMap(x)
 	case []any:
@@ -138,17 +133,7 @@ func encodeMappingNode(fields map[string]any, schemaFields []schema.Field, skipB
 		}
 	}
 
-	extras := make([]string, 0)
-	for k := range fields {
-		if skipBody && k == "body" {
-			continue
-		}
-		if _, done := written[k]; !done {
-			extras = append(extras, k)
-		}
-	}
-	sort.Strings(extras)
-	for _, k := range extras {
+	for _, k := range slices.Sorted(maps.Keys(fields)) { // appendKey skips those written
 		if err := appendKey(k, nil); err != nil {
 			return nil, err
 		}

@@ -14,6 +14,10 @@
 - Fixed: with `-addr` on `[::1]`, the previews had an address that does not open.
 - Fixed: a `-site-id` with `../` in it put the draft preview outside the temporary directory, where it deletes what it finds.
 - **Fixed, security:** with `-auth`, one answer of a passkey could sign in more than once if it was sent again at the same moment. It is good once now.
+- **Fixed:** in `udonecms serve`, saving or deleting an entry of several languages could fail halfway and leave some of them changed. All are put back now.
+- **Fixed:** in `udonecms serve`, a time at midnight in a zone, as `2026-11-12T00:00:00+09:00`, became a date alone when its entry was saved, and a time lost its fractions of a second.
+- Fixed: in `udonecms serve`, an entry with text and no fields could not be opened again.
+- Fixed: an upload named as `photo.写真` had an address that ends in a dot, which Windows does not keep.
 
 ## [v0.4.0] - 2026-12-27
 

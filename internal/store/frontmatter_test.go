@@ -34,8 +34,63 @@ func TestParseDocument(t *testing.T) {
 			want:     map[string]any{},
 			wantBody: "Just markdown.",
 		},
+		"no body": {
+			raw:  "---\ntitle: Test\n---",
+			want: map[string]any{"title": "Test"},
+		},
+		"thematic break in the body": {
+			raw:      "---\ntitle: Test\n---\n\nAbove\n\n---\n\nBelow\n",
+			want:     map[string]any{"title": "Test"},
+			wantBody: "Above\n\n---\n\nBelow",
+		},
+		"empty front matter": {
+			raw:      "---\n---\n\nAbove\n\n---\n\nBelow\n",
+			want:     map[string]any{},
+			wantBody: "Above\n\n---\n\nBelow",
+		},
+		"empty front matter and no body": {
+			raw:  "---\n---",
+			want: map[string]any{},
+		},
+		"front matter of only a comment": {
+			raw:      "---\n# nothing yet\n---\nBody\n",
+			want:     map[string]any{},
+			wantBody: "Body",
+		},
+		"front matter of only white space": {
+			raw:      "---\n\t\n---\nBody\n",
+			want:     map[string]any{},
+			wantBody: "Body",
+		},
+		"times": {
+			raw: "---\n" +
+				"utc: 2026-11-12T09:30:00Z\n" +
+				"fraction: 2026-11-12T09:30:00.25Z\n" +
+				"midnight elsewhere: 2026-11-12T00:00:00+09:00\n" +
+				"---\n",
+			want: map[string]any{
+				"utc":                "2026-11-12T09:30:00Z",
+				"fraction":           "2026-11-12T09:30:00.25Z",
+				"midnight elsewhere": "2026-11-12T00:00:00+09:00",
+			},
+		},
+		"dates inside lists and objects": {
+			raw: "---\nnews:\n  - date: 2026-11-12\nevent:\n  days: [2026-11-13]\n---\n",
+			want: map[string]any{
+				"news":  []any{map[string]any{"date": "2026-11-12"}},
+				"event": map[string]any{"days": []any{"2026-11-13"}},
+			},
+		},
 		"unclosed front matter": {
 			raw:     "---\ntitle: Broken\n",
+			wantErr: true,
+		},
+		"malformed yaml": {
+			raw:     "---\ntitle: [\n---\n",
+			wantErr: true,
+		},
+		"front matter that is not a mapping": {
+			raw:     "---\n- one\n---\n",
 			wantErr: true,
 		},
 	}
@@ -145,4 +200,60 @@ func TestFormatDocument_NestedKeyOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, body)
 	assert.Len(t, parsed["businesses"], 1)
+}
+
+func TestFormatDocument_RoundTrip(t *testing.T) {
+	tests := map[string]struct {
+		fields map[string]any
+		body   string
+	}{
+		"no fields": {
+			fields: map[string]any{},
+			body:   "Above\n\n---\n\nBelow",
+		},
+		"strings that look like something else": {
+			fields: map[string]any{
+				"date":      "2026-11-12",
+				"number":    "007",
+				"bool":      "true",
+				"null":      "null",
+				"delimiter": "a\n---\nb",
+				"colon":     "a: b # c",
+				"empty":     "",
+			},
+			body: "本文",
+		},
+		"nested values": {
+			fields: map[string]any{
+				"flag":  true,
+				"count": 3,
+				"tags":  []any{"a", "b"},
+				"hero":  map[string]any{"title": "Hi", "body": "kept, as it is not the document's"},
+				"empty": []any{},
+			},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			out, err := FormatDocument(tt.fields, nil, tt.body)
+			require.NoError(t, err)
+
+			fields, body, err := ParseDocument(out)
+			require.NoError(t, err)
+			assert.Equal(t, tt.fields, fields)
+			assert.Equal(t, tt.body, body)
+		})
+	}
+}
+
+func TestFormatDocument_OmitsNil(t *testing.T) {
+	out, err := FormatDocument(
+		map[string]any{"title": "FOALK", "date": nil, "extra": nil},
+		[]schema.Field{{Name: "date"}, {Name: "title"}},
+		"",
+	)
+
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntitle: FOALK\n---\n", string(out))
 }
