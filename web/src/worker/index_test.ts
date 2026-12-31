@@ -83,11 +83,25 @@ async function ask(repository: Repository, method: string, path: string, body?: 
 
 const fields = { title: "題", date: "2026-03-01", body: "text" };
 
-test("lists the entries of the main language, the newest first", async () => {
+test("lists the entries, the newest first", async () => {
   assertEquals(await ask(news(), "GET", "collections/news/entries"), [200, [
     { slug: "new", summary: "2026-02-01 新しい", date: "2026-02-01", locales: ["ja", "en"] },
     { slug: "old", summary: "2026-01-01 古い", date: "2026-01-01", locales: ["ja"] },
   ]]);
+});
+
+test("lists an entry without the main language by the first it has", async () => {
+  const repository = news();
+  repository.files.set("src/news/en/abroad.md", file("Abroad", "2026-03-01"));
+
+  const [, entries] = await ask(repository, "GET", "collections/news/entries");
+
+  assertEquals(Array.isArray(entries) && entries[0], {
+    slug: "abroad",
+    summary: "2026-03-01 Abroad",
+    date: "2026-03-01",
+    locales: ["en"],
+  });
 });
 
 test("lists the others when one entry cannot be read", async () => {

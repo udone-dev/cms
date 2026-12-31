@@ -151,6 +151,22 @@ func TestLocalGitStore_ListEntries(t *testing.T) {
 	}, list)
 }
 
+// An entry is told by the main language, or else by the first it has.
+func TestLocalGitStore_ListEntries_WithoutMainLanguage(t *testing.T) {
+	dir := t.TempDir()
+	seedCompanyEntry(t, dir)
+	writeTestFile(t, dir, "src/content/company/en/abroad.md", "---\ntitle: Abroad\ndate: 2026-02-01\n---\n")
+	s := testStore(t, Options{RootDir: dir})
+
+	list, err := s.ListEntries(testContext(t), "company")
+
+	require.NoError(t, err)
+	assert.Equal(t, []EntrySummary{
+		{Slug: "abroad", Summary: "Abroad", Date: "2026-02-01", Locales: []string{"en"}},
+		{Slug: "index", Summary: "株式会社FOALK", Locales: []string{"ja", "en"}},
+	}, list)
+}
+
 func TestLocalGitStore_ListEntries_DateOrder(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, dir, "src/content/posts/a-old.md", "---\ntitle: Old\ndate: 2026-01-01\n---\n")

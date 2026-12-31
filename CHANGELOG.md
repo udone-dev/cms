@@ -22,6 +22,8 @@
 - Fixed: in `udonecms serve`, deleting an entry that was never committed said it failed, although the files were gone. If the commit of a deletion fails, the files are put back.
 - **Breaking:** `udonecms serve` and `udonecms types` refuse an argument that is not a flag. They ignored it and every flag after it, so `udonecms serve site -auth` started without sign-in.
 - **Fixed, security:** the previews that `udonecms serve` has on a port of their own answered to any host, so a website that found the port could read a draft through DNS rebinding. They answer only to `localhost`, `127.0.0.1` and `[::1]`.
+- An entry that is not in the default language is listed too, by the first language it has, and opens in it. Until now it was not to be found in the editor.
+- What is written in a language is shown in the characters of that language: Chinese was shown in the Japanese forms. For Chinese, name the locale `zh-Hans` or `zh-Hant`.
 
 ## [v0.4.0] - 2026-12-27
 

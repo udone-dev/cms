@@ -10,6 +10,7 @@ import {
   buildEntryFilePath,
   buildEntryPublicUrl,
   entryFile,
+  openingLocale,
   withDrafts,
   bytesToBase64url,
   chooseDefaultCompareLocale,
@@ -656,6 +657,21 @@ test("entryFile writes an entry as a Markdown file", () => {
     entryFile(doc),
     '---\ntitle: "A \\"quoted\\": title"\ndate: "2026-12-26"\nauthors: ["ann"]\n---\n\nText\n',
   );
+});
+
+test("openingLocale keeps the language that is open, unless the entry has neither it nor the main one", () => {
+  const locales = ["ja", "en", "zh"];
+  const cases = [
+    { active: "ja", held: ["ja", "zh"], expected: "ja" },
+    { active: "en", held: ["ja"], expected: "en" }, // to translate it
+    { active: "ja", held: ["zh"], expected: "zh" },
+    { active: "en", held: ["zh"], expected: "zh" },
+    { active: "ja", held: [], expected: "ja" },
+    { active: "default", held: ["ja"], expected: "ja" }, // from a collection of one language
+  ];
+  for (const c of cases) {
+    assertEquals(openingLocale(c.active, locales, c.held), c.expected, `${c.active} of ${c.held.join()}`);
+  }
 });
 
 test("withDrafts marks the drafts, and lists what is not on the site first", () => {

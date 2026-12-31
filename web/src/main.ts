@@ -29,6 +29,7 @@ import {
   shareDuplicateFields,
   swapCompareLocales,
   switchActiveLocale,
+  openingLocale,
   withDrafts,
   switchCompareLocale,
   wrapSelection,
@@ -728,8 +729,9 @@ function listedEntries(): readonly EntrySummary[] {
 function renderEntries(): void {
   const visible = filterEntries(listedEntries(), state.searchQuery, state.draftsOnly);
   els.entries.replaceChildren(
-    ...visible.map((entry) =>
-      el(
+    ...visible.map((entry) => {
+      const note = noteOf(entry);
+      return el(
         "button",
         {
           type: "button",
@@ -743,12 +745,27 @@ function renderEntries(): void {
           "div",
           { class: "entry-item-text" },
           el("span", {}, entry.summary || entry.slug),
-          entry.date ? el("span", { class: "entry-item-date" }, entry.date) : null,
+          note === "" ? null : el("span", { class: "entry-item-date" }, note),
         ),
         entry.hasDraft ? el("span", { class: "badge draft" }, "Draft") : null,
-      )
-    ),
+      );
+    }),
   );
+}
+
+/** The date of an entry, and its languages if the main one is not among them. */
+function noteOf({ date = "", locales = [] }: EntrySummary): string {
+  const [main = "default"] = state.locales;
+  const others = locales.includes(main) ? [] : locales.map((locale) => locale.toUpperCase());
+  return [date, ...others].filter((part) => part !== "").join(" · ");
+}
+
+/** The language of labels and hints, which are the same whatever is edited. */
+const configLanguage = document.documentElement.lang;
+
+/** The language of text, for the browser to draw its characters: 直 is not the same in Japanese and Chinese. */
+function languageOf(locale: string): string {
+  return locale === "default" ? configLanguage : locale;
 }
 
 /** Counts the entries opened, so that a slow answer does not open one that was left. */
@@ -805,15 +822,13 @@ function openEntry(slug: string, isNew: boolean, published: Locales, versions: R
   state.published = isNew ? {} : structuredClone(published);
   state.versions = versions;
   state.data = structuredClone({ ...published, ...draftOfEntry() });
+  state.activeLocale = openingLocale(state.activeLocale, state.locales, Object.keys(state.data));
   // One that is not written yet has what they share.
   const [source] = Object.keys(state.data);
   for (const loc of state.locales) {
     if (loc in state.data) continue;
     const docs = { ...(source === undefined ? {} : { [source]: ensureLocaleDoc(source) }), [loc]: ensureLocaleDoc(loc) };
     shareDuplicateFields(state.collection?.fields ?? [], docs, source ?? loc);
-  }
-  if (!state.locales.includes(state.activeLocale)) {
-    state.activeLocale = state.locales[0] ?? "default";
   }
   if (
     state.compareLocale === state.activeLocale || !state.locales.includes(state.compareLocale ?? "")
@@ -898,7 +913,7 @@ function renderReferenceFieldCard(
   const head = el(
     "div",
     { class: "compare-ref-head" },
-    el("span", { class: "field-label" }, field.label || field.name),
+    el("span", { class: "field-label", lang: configLanguage }, field.label || field.name),
     el(
       "div",
       { class: "compare-ref-meta" },
@@ -996,6 +1011,7 @@ function renderReferenceFieldCard(
       : toStringValue(val);
     body = el("p", { class: text === "" ? "ref-value muted" : "ref-value" }, text || "—");
   }
+  body.lang = languageOf(refLoc);
 
   return el("div", { class: "compare-ref-card" }, head, body);
 }
@@ -1182,6 +1198,7 @@ function renderEditor(): void {
   const col = state.collection;
   if (col === null) return;
   const doc = ensureLocaleDoc(state.activeLocale);
+  els.form.lang = languageOf(state.activeLocale);
 
   const heading = toStringValue(doc.title) || state.slug || col.name;
   els.entryTitle.textContent = heading;
@@ -1331,11 +1348,11 @@ function renderField(
 ): HTMLElement {
   const label = el(
     "label",
-    { class: "field-label" },
+    { class: "field-label", lang: configLanguage },
     field.label || field.name,
     field.required ? el("span", { class: "req", "aria-hidden": "true" }, "*") : null,
   );
-  const hint = field.hint ? el("p", { class: "field-hint" }, field.hint) : null;
+  const hint = field.hint ? el("p", { class: "field-hint", lang: configLanguage }, field.hint) : null;
   const wrapperClass = topLevel ? "field" : "nested-field";
   const value = container[field.name];
 

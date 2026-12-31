@@ -357,6 +357,17 @@ export function buildEntryPublicUrl(
   return `${base}${localePrefix}/${col.name}/${cleanSlug}/`;
 }
 
+/**
+ * The language to open an entry in, of `locales` with the main one first: the
+ * one that is open, unless the entry has neither it nor the main one.
+ */
+export function openingLocale(active: string, locales: readonly string[], held: readonly string[]): string {
+  const [main = "default"] = locales;
+  const open = locales.includes(active) ? active : main;
+  if (held.includes(open) || held.includes(main)) return open;
+  return locales.find((locale) => held.includes(locale)) ?? open;
+}
+
 /** The entries with what is written of them: those that are not on the site yet come first. */
 export function withDrafts(
   entries: readonly EntrySummary[],

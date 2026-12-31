@@ -166,53 +166,34 @@ func (s *LocalGitStore) ListEntries(ctx context.Context, collectionName string) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	locales := s.collectionLocales(col)
-	primary := locales[0]
-	scanDir := s.entryDir(col, primary)
-
-	dirEntries, err := fs.ReadDir(s.root.FS(), scanDir)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return []EntrySummary{}, nil
+	locales := make(map[string][]string) // that each entry has, by slug, the main one first
+	for _, loc := range s.collectionLocales(col) {
+		dir := s.entryDir(col, loc)
+		files, err := fs.ReadDir(s.root.FS(), dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("read collection dir %q: %w", dir, err)
 		}
-		return nil, fmt.Errorf("read collection dir %q: %w", scanDir, err)
+		for _, file := range files {
+			if slug, ok := strings.CutSuffix(file.Name(), ".md"); ok && !file.IsDir() {
+				locales[slug] = append(locales[slug], loc)
+			}
+		}
 	}
 
-	summaries := make([]EntrySummary, 0, len(dirEntries))
-	for _, de := range dirEntries {
+	summaries := make([]EntrySummary, 0, len(locales))
+	for slug, present := range locales {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if de.IsDir() || !strings.HasSuffix(de.Name(), ".md") {
-			continue
-		}
-		slug := strings.TrimSuffix(de.Name(), ".md")
-		present := make([]string, 0, len(locales))
-		for _, loc := range locales {
-			relPath := s.entryRelPath(col, loc, slug)
-			if _, statErr := s.root.Stat(relPath); statErr == nil {
-				present = append(present, loc)
+		item := EntrySummary{Slug: slug, Summary: slug, Locales: present}
+		if raw, err := s.root.ReadFile(s.entryRelPath(col, present[0], slug)); err == nil {
+			if fields, _, err := ParseDocument(raw); err == nil {
+				item.Summary = renderSummary(col.Summary, fields, slug)
+				date, _ := fields["date"].(string)
+				item.Date = strings.TrimSpace(date)
 			}
 		}
-
-		summary := slug
-		dateStr := ""
-		raw, readErr := s.root.ReadFile(s.entryRelPath(col, primary, slug))
-		if readErr == nil {
-			fields, _, parseErr := ParseDocument(raw)
-			if parseErr == nil {
-				summary = renderSummary(col.Summary, fields, slug)
-				if d, ok := fields["date"].(string); ok {
-					dateStr = strings.TrimSpace(d)
-				}
-			}
-		}
-		summaries = append(summaries, EntrySummary{
-			Slug:    slug,
-			Summary: summary,
-			Date:    dateStr,
-			Locales: present,
-		})
+		summaries = append(summaries, item)
 	}
 	slices.SortFunc(summaries, func(a, b EntrySummary) int {
 		return cmp.Or(cmp.Compare(b.Date, a.Date), cmp.Compare(a.Slug, b.Slug)) // the newest first
