@@ -13,6 +13,9 @@ function branch(...commits: readonly (Partial<Commit> & { readonly checks: reado
     read: never,
     raw: never,
     commit: never,
+    branches: never,
+    propose: never,
+    drop: never,
     recent: () => Promise.resolve(commits.map((commit, i) => ({ id: String(i), message: "m", date: old, ...commit }))),
     checks: (id): Promise<readonly Check[] | null> =>
       Promise.resolve(commits[Number(id)]?.checks?.map((conclusion, i) => ({ name: `check ${i}`, started: old, conclusion, url: `run ${id}` })) ?? null),

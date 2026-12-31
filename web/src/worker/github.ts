@@ -2,6 +2,8 @@ import { isRecord } from "./json.ts";
 import { RequestError } from "./errors.ts";
 
 const api = "https://api.github.com";
+/** What GitHub takes for the commit of a branch that is not there. */
+const none = "0".repeat(40);
 
 /** The text files at some paths of a branch, all as of one commit. */
 export interface Snapshot {
@@ -39,10 +41,18 @@ export interface Check {
   readonly url: string;
 }
 
+/** A branch beside that of the site, by what its last commit says. */
+export interface Branch {
+  /** Without the folder it was looked up in. */
+  readonly name: string;
+  readonly head: string;
+  readonly body: string;
+}
+
 /** Where a site is kept. */
 export interface Repository {
-  /** Reads files, and the files of folders, without those of folders in them. */
-  read(paths: readonly string[]): Promise<Snapshot>;
+  /** Reads files, and the files of folders, without those of folders in them; of the site, or as of another commit. */
+  read(paths: readonly string[], commit?: string): Promise<Snapshot>;
   /** Reads one file of any kind. */
   raw(path: string): Promise<ArrayBuffer | null>;
   /** Makes one commit on the branch, if it is still at `head`, and returns its ID. */
@@ -51,6 +61,15 @@ export interface Repository {
   recent(): Promise<readonly Commit[]>;
   /** What is run for a commit; null if that may not be read. */
   checks(commit: string): Promise<readonly Check[] | null>;
+  /** The branches whose names begin with `folder`, which ends in a slash. */
+  branches(folder: string): Promise<readonly Branch[]>;
+  /**
+   * Has a branch be the site with these files, in one commit whose ID it
+   * returns; if it is still at `head`, or if that is null, not there yet.
+   */
+  propose(branch: string, head: string | null, message: Message, files: ReadonlyMap<string, string>): Promise<string>;
+  /** Removes a branch, if it is still at `head`. */
+  drop(branch: string, head: string): Promise<void>;
 }
 
 export interface GitHubOptions {
@@ -71,7 +90,8 @@ export class GitHub implements Repository {
     this.#options = options;
   }
 
-  async read(paths: readonly string[]): Promise<Snapshot> {
+  async read(paths: readonly string[], commit?: string): Promise<Snapshot> {
+    const at = commit ?? `refs/heads/${this.#options.branch}`;
     const blob = "... on Blob { text isTruncated }";
     const data = await this.#graphql(
       `query($owner: String!, $name: String!, $ref: String!, ${paths.map((_, i) => `$p${i}: String!`).join(", ")}) {
@@ -83,7 +103,7 @@ export class GitHub implements Repository {
       {
         ...this.#ownerAndName(),
         ref: `refs/heads/${this.#options.branch}`,
-        ...Object.fromEntries(paths.map((path, i) => [`p${i}`, `refs/heads/${this.#options.branch}:${path}`])),
+        ...Object.fromEntries(paths.map((path, i) => [`p${i}`, `${at}:${path}`])),
       },
     );
     const repository = record(data.repository);
@@ -99,7 +119,7 @@ export class GitHub implements Repository {
       if (!isRecord(found) || !Array.isArray(found.entries)) continue;
       for (const entry of found.entries.map(record)) add(`${path}/${String(entry.name)}`, entry.object);
     }
-    return { head: String(record(repository.ref.target).oid), files };
+    return { head: commit ?? String(record(repository.ref.target).oid), files };
   }
 
   async raw(path: string): Promise<ArrayBuffer | null> {
@@ -152,6 +172,79 @@ export class GitHub implements Repository {
       conclusion: typeof conclusion === "string" ? conclusion : null,
       url: String(url),
     }));
+  }
+
+  async branches(folder: string): Promise<readonly Branch[]> {
+    const found: Branch[] = [];
+    for (let after: unknown = null;;) {
+      const data = await this.#graphql(
+        `query($owner: String!, $name: String!, $folder: String!, $after: String) {
+          repository(owner: $owner, name: $name) {
+            refs(refPrefix: $folder, first: 100, after: $after) {
+              nodes { name target { oid ... on Commit { messageBody } } }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }`,
+        { ...this.#ownerAndName(), folder: `refs/heads/${folder}`, after },
+      );
+      const { nodes, pageInfo } = record(record(data.repository).refs);
+      for (const { name, target } of (Array.isArray(nodes) ? nodes : []).map(record)) {
+        const { oid, messageBody } = record(target);
+        found.push({ name: String(name), head: String(oid), body: String(messageBody ?? "") });
+      }
+      const { hasNextPage, endCursor } = record(pageInfo);
+      if (hasNextPage !== true) return found;
+      after = endCursor;
+    }
+  }
+
+  async propose(branch: string, head: string | null, message: Message, files: ReadonlyMap<string, string>): Promise<string> {
+    const data = await this.#graphql(
+      `query($owner: String!, $name: String!, $ref: String!) {
+        repository(owner: $owner, name: $name) { ref(qualifiedName: $ref) { target { oid ... on Commit { tree { oid } } } } }
+      }`,
+      { ...this.#ownerAndName(), ref: `refs/heads/${this.#options.branch}` },
+    );
+    const site = record(record(record(data.repository).ref).target);
+    const tree = await this.#create("trees", {
+      base_tree: record(site.tree).oid,
+      tree: [...files].map(([path, content]) => ({ path, content, mode: "100644", type: "blob" })),
+    });
+    const commit = await this.#create("commits", {
+      message: `${message.headline}\n\n${message.body}`,
+      tree,
+      parents: [site.oid],
+    });
+    await this.#move(branch, head ?? none, commit);
+    return commit;
+  }
+
+  drop(branch: string, head: string): Promise<void> {
+    return this.#move(branch, head, none);
+  }
+
+  /** Makes a Git object and returns its ID. */
+  async #create(kind: "trees" | "commits", object: Record<string, unknown>): Promise<string> {
+    const res = await this.#fetch(`/repos/${this.#options.repo}/git/${kind}`, await this.#bearer(), {
+      method: "POST",
+      body: JSON.stringify(object),
+    });
+    return String(record(await (await ok(res)).json()).sha);
+  }
+
+  /** Has a branch go from one commit to another. GitHub refuses if it is not at the first. */
+  async #move(branch: string, beforeOid: string, afterOid: string): Promise<void> {
+    const { repository } = await this.#graphql(
+      "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { id } }",
+      this.#ownerAndName(),
+    );
+    await this.#graphql("mutation($input: UpdateRefsInput!) { updateRefs(input: $input) { clientMutationId } }", {
+      input: {
+        repositoryId: record(repository).id,
+        refUpdates: [{ name: `refs/heads/${branch}`, beforeOid, afterOid, force: true }],
+      },
+    });
   }
 
   async #graphql(query: string, variables: Record<string, unknown>): Promise<Record<string, unknown>> {

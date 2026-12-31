@@ -76,14 +76,27 @@ export interface EntrySummary {
   readonly locales?: readonly string[];
   /** Whether this browser has a draft of it. */
   readonly hasDraft?: boolean;
+  /** The email address of who last shared a draft of it, if one is shared. */
+  readonly sharedBy?: string;
+}
+
+/** A draft that is where everyone who writes to the site can go on with it. */
+export interface SharedDraft {
+  /** Another each time it is shared. */
+  readonly id: string;
+  readonly by: string;
+  readonly locales: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /** The versions of the entry it was begun from, by locale; "" is that there was none. */
+  readonly from: Readonly<Record<string, string>>;
 }
 
 export interface EntryResponse {
   readonly collection: string;
   readonly slug: string;
   readonly locales: Record<string, Record<string, unknown>>;
-  /** Tells, by locale, whether a file is still the one that was read. */
+  /** Tells, by locale, whether a file is still the one that was read; {} if the entry is not on the site. */
   readonly versions: Readonly<Record<string, string>>;
+  readonly shared?: SharedDraft;
 }
 
 export interface BuildResult {
@@ -124,6 +137,8 @@ export interface HealthResponse {
   readonly draftPreviewUrl?: string;
   /** Whether api/site tells how the site gets on. */
   readonly siteState?: boolean;
+  /** Whether drafts can be shared. */
+  readonly sharedDrafts?: boolean;
   readonly auth: boolean;
 }
 

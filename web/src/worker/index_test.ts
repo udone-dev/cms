@@ -1,8 +1,9 @@
 import { test } from "udone:test";
 import { assertEquals } from "../test_assert.ts";
 import { RequestError } from "./errors.ts";
-import type { Change, Message, Repository, Snapshot } from "./github.ts";
+import type { Branch, Change, Message, Repository, Snapshot } from "./github.ts";
 import { answer } from "./index.ts";
+import { isRecord } from "./json.ts";
 
 const config = `
 i18n: { locales: [ja, en], default_locale: ja }
@@ -21,6 +22,9 @@ class FakeRepository implements Repository {
   readonly files: Map<string, string | null>;
   readonly messages: string[] = [];
   readonly bodies: string[] = [];
+  /** The branches beside this one. */
+  readonly proposed = new Map<string, { readonly head: string; readonly body: string; readonly files: ReadonlyMap<string, string | null> }>();
+  proposals = 0;
   /** How many commits fail because another came first. */
   late = 0;
 
@@ -28,8 +32,9 @@ class FakeRepository implements Repository {
     this.files = new Map(Object.entries({ "admin/config.yml": config, ...files }));
   }
 
-  read(paths: readonly string[]): Promise<Snapshot> {
-    const files = [...this.files].filter(([file]) =>
+  read(paths: readonly string[], commit?: string): Promise<Snapshot> {
+    const source = [...this.proposed.values()].find(({ head }) => head === commit)?.files ?? this.files;
+    const files = [...source].filter(([file]) =>
       paths.some((path) => file === path || file.slice(0, file.lastIndexOf("/")) === path)
     );
     return Promise.resolve({ head: String(this.messages.length), files: new Map(files) });
@@ -46,6 +51,24 @@ class FakeRepository implements Repository {
 
   checks(): Promise<never> {
     return Promise.reject(new Error("not asked for"));
+  }
+
+  branches(folder: string): Promise<readonly Branch[]> {
+    return Promise.resolve([...this.proposed].filter(([name]) => name.startsWith(folder))
+      .map(([name, { head, body }]) => ({ name: name.slice(folder.length), head, body })));
+  }
+
+  propose(branch: string, head: string | null, message: Message, files: ReadonlyMap<string, string>): Promise<string> {
+    if ((this.proposed.get(branch)?.head ?? null) !== head) return Promise.reject(new Error("the branch is elsewhere"));
+    const id = `draft-${++this.proposals}`;
+    this.proposed.set(branch, { head: id, body: message.body, files: new Map([...this.files, ...files]) });
+    return Promise.resolve(id);
+  }
+
+  drop(branch: string, head: string): Promise<void> {
+    if (this.proposed.get(branch)?.head !== head) return Promise.reject(new Error("the branch is elsewhere"));
+    this.proposed.delete(branch);
+    return Promise.resolve();
   }
 
   commit(_head: string, message: Message, changes: readonly Change[]): Promise<string> {
@@ -172,6 +195,90 @@ test("publishes over the version it was written from, and over no other", async 
   assertEquals(repository.files.get("src/news/ja/new.md"), file("先", "2026-03-01"));
 });
 
+const draft = "collections/news/entries/new/draft";
+const unfinished = { ja: { title: "", date: "2026-03-01", body: "text" } };
+const from = { ja: "81936532a8708438" };
+
+test("shares a draft that could not be published yet, and leaves the site", async () => {
+  const repository = news();
+
+  const shared = await ask(repository, "PUT", draft, { locales: unfinished, from });
+  const [, opened] = await ask(repository, "GET", "collections/news/entries/new");
+
+  const expected = { id: "draft-1", by: "a@example.com", locales: unfinished, from };
+  assertEquals(shared, [200, expected]);
+  assertEquals(isRecord(opened) && opened.shared, expected);
+  assertEquals([...repository.proposed.keys()], ["cms/news/new"]);
+  assertEquals(repository.messages, []);
+});
+
+test("lists what is shared, first the entries that are not on the site", async () => {
+  const repository = news();
+  await ask(repository, "PUT", draft, { locales: unfinished, from });
+  await ask(repository, "PUT", "collections/news/entries/next/draft", { locales: { en: { title: "Next\n\nDraft-from: {}" } }, from: {} });
+
+  const [, entries] = await ask(repository, "GET", "collections/news/entries");
+
+  assertEquals(Array.isArray(entries) && entries.slice(0, 2), [
+    { slug: "next", summary: "Next Draft-from: {}", locales: ["en"], sharedBy: "a@example.com" },
+    { slug: "new", summary: "2026-02-01 新しい", date: "2026-02-01", locales: ["ja", "en"], sharedBy: "a@example.com" },
+  ]);
+});
+
+test("opens a shared entry that is not on the site", async () => {
+  const repository = news();
+  await ask(repository, "PUT", "collections/news/entries/next/draft", { locales: unfinished, from: {} });
+
+  assertEquals(await ask(repository, "GET", "collections/news/entries/next"), [200, {
+    collection: "news",
+    slug: "next",
+    locales: {},
+    versions: {},
+    shared: { id: "draft-1", by: "a@example.com", locales: unfinished, from: { ja: "" } },
+  }]);
+});
+
+test("shares over the draft that is known, and over no other", async () => {
+  const repository = news();
+  const share = (shared: string): Promise<[number, unknown]> => ask(repository, "PUT", draft, { locales: unfinished, from, shared });
+
+  const statuses = [];
+  for (const known of ["", "", "draft-1", "draft-1"]) statuses.push((await share(known))[0]);
+
+  assertEquals(statuses, [200, 409, 200, 409]);
+  assertEquals(repository.proposed.get("cms/news/new")?.head, "draft-2");
+});
+
+test("ends the sharing when nothing is left of a draft", async () => {
+  const repository = news();
+  await ask(repository, "PUT", draft, { locales: unfinished, from });
+
+  const ended = await ask(repository, "PUT", draft, { locales: {}, shared: "draft-1" });
+
+  assertEquals(ended, [200, null]);
+  assertEquals(repository.proposed.size, 0);
+});
+
+test("deletes the shared draft of an entry with it", async () => {
+  const repository = news();
+  await ask(repository, "PUT", draft, { locales: unfinished, from });
+
+  await ask(repository, "DELETE", "collections/news/entries/new");
+
+  assertEquals(repository.proposed.size, 0);
+});
+
+test("takes no branch for a draft that is of something else", async () => {
+  const repository = news();
+  const files = new Map<string, string>();
+  repository.proposed.set("cms/news/new", { head: "x", body: "by hand", files });
+  repository.proposed.set("cms/news/old", { head: "y", body: "a\n\nDraft-from: {,}\nCo-authored-by: a@example.com <a@example.com>", files });
+
+  const [status, entries] = await ask(repository, "GET", "collections/news/entries");
+
+  assertEquals([status, Array.isArray(entries) && entries.some((entry) => "sharedBy" in entry)], [200, false]);
+});
+
 test("deletes an entry in every language", async () => {
   const repository = news();
 
@@ -186,6 +293,7 @@ const refused: Readonly<Record<string, readonly [string, string, unknown, number
   "a language that leads out of the folder": ["POST", "collections/news/entries/new/publish", { locales: { "../../x": fields } }, 400],
   "an entry without a title": ["POST", "collections/news/entries/new/publish", { locales: { ja: { ...fields, title: "" } } }, 400],
   "an upload outside the media folder": ["GET", "media/..%2Fnews%2Fja%2Fold.md", undefined, 404],
+  "a shared draft that leads out of the folder": ["PUT", "collections/news/entries/new/draft", { locales: { "../../x": fields } }, 400],
   "a collection that is not there": ["GET", "collections/x/entries", undefined, 404],
 };
 for (const [name, [method, path, body, status]] of Object.entries(refused)) {

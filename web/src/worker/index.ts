@@ -62,6 +62,7 @@ export async function answer(request: Request, sites: Sites, writer: string): Pr
           preview: false,
           draftPreview: false,
           siteState: true,
+          sharedDrafts: true,
           auth: false,
         };
         return Response.json(health);
@@ -95,6 +96,10 @@ export async function answer(request: Request, sites: Sites, writer: string): Pr
         return Response.json(await site.get(name, slug));
       case "DELETE one":
         return Response.json(await site.delete(name, slug));
+      case "PUT draft": {
+        const sent = await payload(request);
+        return Response.json(await site.share(name, slug, sent.locales, sent.from, sent.shared));
+      }
       case "POST publish": {
         const sent = await payload(request);
         return Response.json(await site.save(name, slug, sent.locales, sent.from, false));
@@ -112,6 +117,8 @@ interface Payload {
   readonly slug: string;
   readonly locales: Record<string, Fields>;
   readonly from: Versions;
+  /** The ID of the shared draft that is known; "" if none is. */
+  readonly shared: string;
 }
 
 async function payload(request: Request): Promise<Payload> {
@@ -124,7 +131,12 @@ async function payload(request: Request): Promise<Payload> {
   }
   const from: Record<string, string> = {};
   for (const [locale, version] of Object.entries(isRecord(sent.from) ? sent.from : {})) from[locale] = String(version);
-  return { slug: typeof sent.slug === "string" ? sent.slug.trim() : "", locales, from };
+  return {
+    slug: typeof sent.slug === "string" ? sent.slug.trim() : "",
+    locales,
+    from,
+    shared: typeof sent.shared === "string" ? sent.shared : "",
+  };
 }
 
 async function saveUpload(request: Request, site: Site): Promise<string> {

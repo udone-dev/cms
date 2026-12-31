@@ -109,6 +109,8 @@
             <details id="more-menu" class="more-menu" hidden>
               <summary class="btn-icon more-menu-trigger" aria-label="More actions" title="More actions">···</summary>
               <div class="more-menu-popover" role="menu">
+                <button id="share-draft-btn" class="menu-item" type="button" role="menuitem" hidden>Share draft</button>
+                <button id="end-sharing-btn" class="menu-item" type="button" role="menuitem" hidden>Stop sharing</button>
                 <button id="discard-draft-btn" class="menu-item menu-danger" type="button" role="menuitem" hidden>Discard draft</button>
                 <button id="delete-entry-btn" class="menu-item menu-danger" type="button" role="menuitem" hidden>Delete entry</button>
               </div>
@@ -119,6 +121,11 @@
             <span class="status-content">Someone published this entry after your draft was begun. Publishing yours would take the place of theirs.</span>
             <button id="take-newer-btn" class="btn-ghost" type="button">Discard my draft</button>
             <button id="keep-mine-btn" class="btn-ghost" type="button">Keep mine</button>
+          </div>
+          <div id="shared-notice" class="status-banner warn" role="status" hidden>
+            <span id="shared-notice-text" class="status-content"></span>
+            <button id="take-shared-btn" class="btn-ghost" type="button">Take theirs</button>
+            <button id="keep-over-shared-btn" class="btn-ghost" type="button">Keep mine</button>
           </div>
           <div id="status-banner" class="status-banner" role="status" hidden></div>
         </header>

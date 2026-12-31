@@ -206,7 +206,7 @@ export function filterEntries(
 ): readonly EntrySummary[] {
   const q = query.trim().toLowerCase();
   return entries.filter((entry) => {
-    if (draftsOnly && !entry.hasDraft) return false;
+    if (draftsOnly && !entry.hasDraft && entry.sharedBy === undefined) return false;
     if (q === "") return true;
     return entry.summary.toLowerCase().includes(q) || entry.slug.toLowerCase().includes(q);
   });

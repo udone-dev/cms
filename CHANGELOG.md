@@ -31,6 +31,7 @@
 - Fixed: in `udonecms serve`, a Git hook that hangs is given up after 5 minutes. It would have kept every later publish waiting.
 - Fixed: in `udonecms serve` with `-push`, a change is pushed also if the page is closed while Git commits it.
 - Fixed: an older draft came back over what was published, if the browser had no room to keep the last of what was written.
+- In the browser alone, a draft can be shared: whoever else writes to the site finds it in the list and goes on with it. It is a branch named after its entry, `cms/news/hello`, which goes once the draft is published or discarded. In a public repository, anyone can read it. `udonecms serve` has no sharing.
 
 ## [v0.4.0] - 2026-12-27
 
