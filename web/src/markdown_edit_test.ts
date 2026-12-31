@@ -55,6 +55,7 @@ test("prefixLines starts whole lines with the prefix, and takes it away again", 
   const cases = [
     { name: "a caret within a line", source: "前\n見出|し", expected: "前\n- 見出し|" },
     { name: "an empty line", source: "前\n|", expected: "前\n- ‹Item›" },
+    { name: "an empty first line", source: "|\n一", expected: "- ‹Item›\n一" },
     { name: "several lines", source: "‹一\n\n二›", expected: "‹- 一\n\n- 二›" },
     { name: "a selection up to the next line", source: "‹一\n›二", expected: "- 一|\n二" },
     { name: "lines that have it", source: "‹- 一\n- 二›", expected: "‹一\n二›" },

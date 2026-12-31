@@ -8,6 +8,11 @@ export interface TextEdit {
   readonly selectTo: number;
 }
 
+/** Where the line that `offset` is in begins. */
+function lineStart(text: string, offset: number): number {
+  return text.slice(0, offset).lastIndexOf("\n") + 1; // lastIndexOf takes a position before 0 for 0
+}
+
 /** Puts `text` in the place of the selection, with the caret after it. */
 export function insertText(from: number, to: number, text: string): TextEdit {
   const caret = from + text.length;
@@ -46,7 +51,7 @@ export function wrapBlock(
 ): TextEdit {
   const next = text.indexOf("\n", to);
   const lineEnd = next === -1 ? text.length : next;
-  const at = from === to && text.slice(text.lastIndexOf("\n", from - 1) + 1, lineEnd).trim() !== "" ? lineEnd : from;
+  const at = from === to && text.slice(lineStart(text, from), lineEnd).trim() !== "" ? lineEnd : from;
   const until = Math.max(at, to);
   const rest = text.slice(until);
   const above = at === 0 || text[at - 1] === "\n" ? "" : "\n\n";
@@ -60,7 +65,7 @@ export function wrapBlock(
  * have it. An empty line alone gets `placeholder` too, selected.
  */
 export function prefixLines(text: string, from: number, to: number, prefix: string, placeholder: string): TextEdit {
-  const start = text.lastIndexOf("\n", from - 1) + 1;
+  const start = lineStart(text, from);
   // A selection that ends at the start of a line does not hold that line.
   const last = to > from && text[to - 1] === "\n" ? to - 1 : to;
   const next = text.indexOf("\n", last);
@@ -87,7 +92,7 @@ export function prefixLines(text: string, from: number, to: number, prefix: stri
  * list ends if the item has no text. Elsewhere it is null: a new line as usual.
  */
 export function continueLine(text: string, caret: number): TextEdit | null {
-  const start = text.lastIndexOf("\n", caret - 1) + 1;
+  const start = lineStart(text, caret);
   const next = text.indexOf("\n", caret);
   const line = text.slice(start, next === -1 ? text.length : next);
   if (/^[ \t]*([-*])([ \t]*\1){2,}[ \t]*$/.test(line)) return null; // a rule across the page

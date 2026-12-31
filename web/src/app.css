@@ -1110,6 +1110,10 @@
       min-width: 28px;
       padding: 0 var(--space-1);
     }
+
+    .md-tool-sep {
+      display: none; /* all the tools fit in one row beside the live page */
+    }
   }
 
   .md-tool:hover {
@@ -1221,6 +1225,10 @@
     pointer-events: none;
     white-space: pre-wrap;
     overflow-wrap: break-word;
+  }
+
+  .nested-field :is(.md-area, .md-preview) {
+    min-height: 140px;
   }
 
   .md-editor-wrap.md-split .md-area,
