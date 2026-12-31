@@ -22,9 +22,12 @@
 - Fixed: in `udonecms serve`, deleting an entry that was never committed said it failed, although the files were gone. If the commit of a deletion fails, the files are put back.
 - **Breaking:** `udonecms serve` and `udonecms types` refuse an argument that is not a flag. They ignored it and every flag after it, so `udonecms serve site -auth` started without sign-in.
 - **Fixed, security:** the previews that `udonecms serve` has on a port of their own answered to any host, so a website that found the port could read a draft through DNS rebinding. They answer only to `localhost`, `127.0.0.1` and `[::1]`.
+- An entry that is not in the default language is listed too, by the first language it has, and opens in it. Until now it was not to be found in the editor.
+- What is written in a language is shown in the characters of that language: Chinese was shown in the Japanese forms. For Chinese, name the locale `zh-Hans` or `zh-Hant`.
 - **Fixed:** in `udonecms serve`, closing the page while Git commits a deletion no longer brings the files back, and an entry whose commit fails can be published again: its files, and the built site, are put back as they were. During a merge the editor says that it has to be finished first.
 - **Fixed, security:** with `-auth`, requests of people who are not signed in no longer pile up in memory and in the database, and a fault of the database while a passkey is checked is logged, not shown.
 - **Fixed:** the hosted editor opens a site whose owner on GitHub is named `health` or `auth`.
+- **Fixed:** the browser asks before the page is left while it holds text that could not be kept, as when another site is chosen.
 
 ## [v0.4.0] - 2026-12-27
 

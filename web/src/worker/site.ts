@@ -32,17 +32,22 @@ export class Site {
   async list(name: string): Promise<EntrySummary[]> {
     const collection = this.#collection(name);
     const locales = this.#locales(collection);
-    const [main = ""] = locales;
     const { files } = await this.#repository.read(locales.map((locale) => this.#folder(collection, locale)));
-    const prefix = `${this.#folder(collection, main)}/`;
-    return [...files].filter(([path]) => path.startsWith(prefix) && path.endsWith(".md")).map(([path, file]) => {
-      const slug = path.slice(prefix.length, -".md".length);
-      const fields = file === null ? {} : readable(file);
+    const slugs = locales.flatMap((locale) => {
+      const prefix = `${this.#folder(collection, locale)}/`;
+      return [...files.keys()].filter((path) => path.startsWith(prefix) && path.endsWith(".md"))
+        .map((path) => path.slice(prefix.length, -".md".length));
+    });
+    return [...new Set(slugs)].map((slug) => {
+      const present = locales.filter((locale) => files.has(this.#path(collection, locale, slug)));
+      const [main = ""] = present; // the main language, or else the first it has
+      const file = files.get(this.#path(collection, main, slug));
+      const fields = typeof file === "string" ? readable(file) : {};
       return {
         slug,
         summary: summarize(collection.summary, fields, slug),
         date: typeof fields.date === "string" ? fields.date : "",
-        locales: locales.filter((locale) => files.has(this.#path(collection, locale, slug))),
+        locales: present,
       };
     }).sort((a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug));
   }

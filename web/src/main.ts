@@ -29,6 +29,7 @@ import {
   shareDuplicateFields,
   swapCompareLocales,
   switchActiveLocale,
+  openingLocale,
   withDrafts,
   switchCompareLocale,
   wrapSelection,
@@ -683,7 +684,7 @@ async function selectCollection(name: string): Promise<void> {
   state.collection = col;
   state.entries = entries;
   state.locales = getCollectionLocales(col, state.schema);
-  state.activeLocale = state.locales[0] ?? "default";
+  state.activeLocale = chosenLocale = state.locales[0] ?? "default";
   els.newEntryBtn.hidden = !col.create;
   renderCollections();
 
@@ -692,6 +693,7 @@ async function selectCollection(name: string): Promise<void> {
   state.slug = null;
   state.data = {};
   els.entryTitle.textContent = col.label || col.name;
+  els.entryTitle.lang = els.topbarTitle.lang = configLanguage;
   els.entryBadge.hidden = true;
   els.entryMeta.textContent = firstEntry === undefined ? "No entries yet" : "";
   els.saveBtn.disabled = true;
@@ -728,8 +730,9 @@ function listedEntries(): readonly EntrySummary[] {
 function renderEntries(): void {
   const visible = filterEntries(listedEntries(), state.searchQuery, state.draftsOnly);
   els.entries.replaceChildren(
-    ...visible.map((entry) =>
-      el(
+    ...visible.map((entry) => {
+      const note = noteOf(entry);
+      return el(
         "button",
         {
           type: "button",
@@ -742,13 +745,42 @@ function renderEntries(): void {
         el(
           "div",
           { class: "entry-item-text" },
-          el("span", {}, entry.summary || entry.slug),
-          entry.date ? el("span", { class: "entry-item-date" }, entry.date) : null,
+          el("span", { lang: languageOf(entry.locales?.[0] ?? "") }, entry.summary || entry.slug),
+          note === "" ? null : el("span", { class: "entry-item-date" }, note),
         ),
         entry.hasDraft ? el("span", { class: "badge draft" }, "Draft") : null,
-      )
-    ),
+      );
+    }),
   );
+}
+
+/** The date of an entry, and its languages if the main one is not among them. */
+function noteOf({ date = "", locales = [] }: EntrySummary): string {
+  const [main = "default"] = state.locales;
+  const others = locales.includes(main) ? [] : locales.map((locale) => locale.toUpperCase());
+  return [date, ...others].filter((part) => part !== "").join(" · ");
+}
+
+/** The language of labels and hints, which are the same whatever is edited. */
+const configLanguage = document.documentElement.lang;
+
+/**
+ * The language to draw the characters of a locale in: 直 is not the same in
+ * Japanese and Chinese. Others may quote Japanese, so they are drawn as the page is.
+ */
+function languageOf(locale: string): string {
+  return /^(zh|ko)(?![a-z])/i.test(locale) ? locale.replaceAll("_", "-") : configLanguage;
+}
+
+/** The language to edit in, which an entry that does not have it may open without. */
+let chosenLocale = "default";
+
+/** Edits, and compares, in the languages that were chosen. */
+function chooseLocales({ activeLocale, compareLocale }: Pick<typeof state, "activeLocale" | "compareLocale">): void {
+  chosenLocale = activeLocale;
+  state.activeLocale = activeLocale;
+  state.compareLocale = compareLocale;
+  renderEditor();
 }
 
 /** Counts the entries opened, so that a slow answer does not open one that was left. */
@@ -763,6 +795,8 @@ async function selectEntry(slug: string): Promise<void> {
   const isNew = !state.entries.some((entry) => entry.slug === slug);
   const { locales, versions } = isNew ? { locales: {}, versions: {} } : await fetchEntry(col, slug);
   if (opening !== openings || state.collection !== col) return; // another was chosen meanwhile
+  const held = Object.keys({ ...locales, ...drafts.get(col.name, slug) });
+  state.activeLocale = openingLocale(chosenLocale, state.locales, held);
   openEntry(slug, isNew, locales, versions);
 }
 
@@ -812,9 +846,6 @@ function openEntry(slug: string, isNew: boolean, published: Locales, versions: R
     const docs = { ...(source === undefined ? {} : { [source]: ensureLocaleDoc(source) }), [loc]: ensureLocaleDoc(loc) };
     shareDuplicateFields(state.collection?.fields ?? [], docs, source ?? loc);
   }
-  if (!state.locales.includes(state.activeLocale)) {
-    state.activeLocale = state.locales[0] ?? "default";
-  }
   if (
     state.compareLocale === state.activeLocale || !state.locales.includes(state.compareLocale ?? "")
   ) {
@@ -834,7 +865,7 @@ function startNewEntry(): void {
   clearStatus();
   openings++;
   const doc = newEntryDoc(state.collection?.fields ?? [], state.schema?.authors ?? [], state.me);
-  state.activeLocale = state.locales[0] ?? "default";
+  state.activeLocale = chosenLocale = state.locales[0] ?? "default";
   openEntry(
     generateDefaultSlug(new Date(), randomSlugSuffix()),
     true,
@@ -898,7 +929,7 @@ function renderReferenceFieldCard(
   const head = el(
     "div",
     { class: "compare-ref-head" },
-    el("span", { class: "field-label" }, field.label || field.name),
+    el("span", { class: "field-label", lang: configLanguage }, field.label || field.name),
     el(
       "div",
       { class: "compare-ref-meta" },
@@ -996,6 +1027,7 @@ function renderReferenceFieldCard(
       : toStringValue(val);
     body = el("p", { class: text === "" ? "ref-value muted" : "ref-value" }, text || "—");
   }
+  body.lang = languageOf(refLoc);
 
   return el("div", { class: "compare-ref-card" }, head, body);
 }
@@ -1182,6 +1214,7 @@ function renderEditor(): void {
   const col = state.collection;
   if (col === null) return;
   const doc = ensureLocaleDoc(state.activeLocale);
+  for (const shown of [els.form, els.entryTitle, els.topbarTitle]) shown.lang = languageOf(state.activeLocale);
 
   const heading = toStringValue(doc.title) || state.slug || col.name;
   els.entryTitle.textContent = heading;
@@ -1216,14 +1249,11 @@ function renderEditor(): void {
           "aria-label": "Reference locale",
           onChange: (e) => {
             const target = e.target as HTMLSelectElement;
-            const next = switchCompareLocale(
+            chooseLocales(switchCompareLocale(
               { activeLocale: state.activeLocale, compareLocale: state.compareLocale },
               target.value,
               state.locales,
-            );
-            state.activeLocale = next.activeLocale;
-            state.compareLocale = next.compareLocale;
-            renderEditor();
+            ));
           },
         },
         ...state.locales.map((loc) =>
@@ -1240,13 +1270,10 @@ function renderEditor(): void {
       class: "btn-ghost compare-swap-btn",
       title: "Swap reference and editing locales",
       onClick: () => {
-        const next = swapCompareLocales({
+        chooseLocales(swapCompareLocales({
           activeLocale: state.activeLocale,
           compareLocale: state.compareLocale,
-        });
-        state.activeLocale = next.activeLocale;
-        state.compareLocale = next.compareLocale;
-        renderEditor();
+        }));
       },
     },
     "⇄ Swap",
@@ -1331,11 +1358,11 @@ function renderField(
 ): HTMLElement {
   const label = el(
     "label",
-    { class: "field-label" },
+    { class: "field-label", lang: configLanguage },
     field.label || field.name,
     field.required ? el("span", { class: "req", "aria-hidden": "true" }, "*") : null,
   );
-  const hint = field.hint ? el("p", { class: "field-hint" }, field.hint) : null;
+  const hint = field.hint ? el("p", { class: "field-hint", lang: configLanguage }, field.hint) : null;
   const wrapperClass = topLevel ? "field" : "nested-field";
   const value = container[field.name];
 
@@ -2341,14 +2368,11 @@ els.draftsOnly.addEventListener("change", () => {
   renderEntries();
 });
 els.localeSelect.addEventListener("change", () => {
-  const next = switchActiveLocale(
+  chooseLocales(switchActiveLocale(
     { activeLocale: state.activeLocale, compareLocale: state.compareLocale },
     els.localeSelect.value,
     state.locales,
-  );
-  state.activeLocale = next.activeLocale;
-  state.compareLocale = next.compareLocale;
-  renderEditor();
+  ));
 });
 els.compareToggleBtn.addEventListener("click", () => {
   if (state.compareLocale !== null) {
@@ -2379,6 +2403,9 @@ els.takeNewerBtn.addEventListener("click", () => {
 els.keepMineBtn.addEventListener("click", () => {
   keep(draftOfEntry(), { ...draftFrom(), [state.activeLocale]: version(state.activeLocale) });
   updateBadgesAndActions();
+});
+globalThis.addEventListener("beforeunload", (e) => {
+  if (unkept) e.preventDefault(); // the browser asks before what is only on the screen is lost
 });
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible") return;

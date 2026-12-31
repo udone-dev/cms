@@ -10,6 +10,7 @@ import {
   buildEntryFilePath,
   buildEntryPublicUrl,
   entryFile,
+  openingLocale,
   withDrafts,
   bytesToBase64url,
   chooseDefaultCompareLocale,
@@ -658,13 +659,27 @@ test("entryFile writes an entry as a Markdown file", () => {
   );
 });
 
+test("openingLocale keeps the language that was chosen, unless the entry has neither it nor the main one", () => {
+  const locales = ["ja", "en", "zh"];
+  const cases = [
+    { chosen: "ja", held: ["ja", "zh"], expected: "ja" },
+    { chosen: "en", held: ["ja"], expected: "en" }, // to translate it
+    { chosen: "ja", held: ["zh"], expected: "zh" },
+    { chosen: "en", held: ["zh"], expected: "zh" },
+    { chosen: "ja", held: [], expected: "ja" },
+  ];
+  for (const c of cases) {
+    assertEquals(openingLocale(c.chosen, locales, c.held), c.expected, `${c.chosen} of ${c.held.join()}`);
+  }
+});
+
 test("withDrafts marks the drafts, and lists what is not on the site first", () => {
   const entries: readonly EntrySummary[] = [{ slug: "a", summary: "A" }, { slug: "b", summary: "B" }];
   const drafts = new Map<string, Locales>([["b", { ja: { title: "B again" } }], ["c", { ja: { title: "" }, en: { title: "C" } }], ["d", {}]]);
 
   assertEquals(withDrafts(entries, drafts), [
-    { slug: "c", summary: "C", hasDraft: true },
-    { slug: "d", summary: "d", hasDraft: true },
+    { slug: "c", summary: "C", locales: ["ja", "en"], hasDraft: true },
+    { slug: "d", summary: "d", locales: [], hasDraft: true },
     { slug: "a", summary: "A", hasDraft: false },
     { slug: "b", summary: "B", hasDraft: true },
   ]);
