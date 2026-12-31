@@ -47,7 +47,6 @@ export class LivePage {
       say(typeof data.problem === "string" ? data.problem : "");
     });
     const say = (problem: string): void => {
-      pane.classList.toggle("behind", problem !== "");
       note.textContent = problem === "" ? "" : `Not up to date: ${problem}`;
     };
     this.#giveUp = () => {

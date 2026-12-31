@@ -33,7 +33,6 @@
 - Fixed: an older draft came back over what was published, if the browser had no room to keep the last of what was written.
 - In the browser alone, a draft can be shared: whoever else writes to the site finds it in the list and goes on with it. It is a branch named after its entry, `cms/news/hello`, which goes once the draft is published or discarded. In a public repository, anyone can read it. `udonecms serve` has no sharing.
 - Writing Markdown is calmer: the text has no box of its own and grows with what is written, its lines are further apart, and one bar of icons stays in reach.
-- Markdown in Compare is set like an article: larger headings with room above them, more space between lines for Japanese, and columns of a table aligned as written.
 - In Markdown, Enter goes on with a list, a checklist or a quote, and ends it on an empty item. A URL pasted on selected words links them. Ctrl+B, Ctrl+I and Ctrl+K (⌘ on a Mac) make text bold, italic or a link.
 - Heading, List, Checklist and Quote work on whole lines, on several at once, and take the mark away again. Code block and Table get lines of their own.
 - Several images can be dropped or chosen at once for Markdown, and the editor shows which is being uploaded.
@@ -41,6 +40,7 @@
 - Fixed: the outline of a long entry showed its headings squeezed together, and led to a place near the heading, not to it.
 - Markdown is styled in the field where one writes it: headings are large, bold text is bold, and the marks step back. What is saved is the Markdown as typed. Ctrl+F searches and replaces in it.
 - The live page has all of the width, not half of it: Edit and Live page switch between writing and the page, as does Ctrl+P. Split and Preview are gone, since the text is styled where one writes it.
+- The languages of an entry are buttons, and going from one to another keeps the place, so that one can look from one to the other. Compare, which showed two side by side, is gone, with its Copy.
 
 ## [v0.4.0] - 2026-12-27
 

@@ -1,5 +1,4 @@
-import DOMPurify from "dompurify";
-import { marked } from "marked";
+
 import type { Locales } from "./drafts.ts";
 import type { Author, Collection, EntrySummary, Field, LocaleStatus, Schema } from "./types.ts";
 
@@ -116,12 +115,6 @@ export interface MarkdownHeading {
   readonly offset: number;
 }
 
-export function renderMarkdownPreview(md: string): string {
-  if (md.trim() === "") return "";
-  const rawHtml = marked.parse(md, { async: false, gfm: true, breaks: false });
-  return DOMPurify.sanitize(typeof rawHtml === "string" ? rawHtml : "");
-}
-
 export function extractMarkdownHeadings(md: string): readonly MarkdownHeading[] {
   const normalized = md.replaceAll("\r\n", "\n");
   const lines = normalized.split("\n");
@@ -210,57 +203,6 @@ export function getLocaleStatus(
   if (drafted.includes(locale)) return "draft";
   if (published.includes(locale)) return "published";
   return "missing";
-}
-
-export interface LocalePair {
-  readonly activeLocale: string;
-  readonly compareLocale: string | null;
-}
-
-export function chooseDefaultCompareLocale(
-  locales: readonly string[],
-  activeLocale: string,
-): string | null {
-  if (locales.length < 2) return null;
-  const source = locales[0];
-  if (source !== undefined && activeLocale !== source) return source;
-  return locales.find((loc) => loc !== activeLocale) ?? null;
-}
-
-export function switchActiveLocale(
-  pair: LocalePair,
-  nextActive: string,
-  locales: readonly string[],
-): LocalePair {
-  if (!locales.includes(nextActive)) return pair;
-  if (pair.compareLocale !== null && pair.compareLocale === nextActive) {
-    return { activeLocale: nextActive, compareLocale: pair.activeLocale };
-  }
-  return { activeLocale: nextActive, compareLocale: pair.compareLocale };
-}
-
-export function switchCompareLocale(
-  pair: LocalePair,
-  nextCompare: string | null,
-  locales: readonly string[],
-): LocalePair {
-  if (nextCompare === null) {
-    return { activeLocale: pair.activeLocale, compareLocale: null };
-  }
-  if (!locales.includes(nextCompare)) return pair;
-  if (nextCompare === pair.activeLocale) {
-    const nextActive = pair.compareLocale ?? chooseDefaultCompareLocale(locales, nextCompare) ??
-      pair.activeLocale;
-    return { activeLocale: nextActive, compareLocale: nextCompare };
-  }
-  return { activeLocale: pair.activeLocale, compareLocale: nextCompare };
-}
-
-export function swapCompareLocales(pair: LocalePair): LocalePair {
-  if (pair.compareLocale === null || pair.compareLocale === pair.activeLocale) {
-    return pair;
-  }
-  return { activeLocale: pair.compareLocale, compareLocale: pair.activeLocale };
 }
 
 export function buildEntryFilePath(

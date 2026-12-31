@@ -1,6 +1,6 @@
 import type { Locales } from "./drafts.ts";
 import { test } from "udone:test";
-import { assertContains, assertEquals, assertNotContains, assertRejects } from "./test_assert.ts";
+import { assertEquals, assertRejects } from "./test_assert.ts";
 import {
   ApiClient,
   ApiError,
@@ -14,7 +14,6 @@ import {
   openingLocale,
   withDrafts,
   bytesToBase64url,
-  chooseDefaultCompareLocale,
   countChars,
   estimateReadingMinutes,
   extractMarkdownHeadings,
@@ -24,12 +23,8 @@ import {
   getLocaleStatus,
   newEntryDoc,
   normalizeDateInput,
-  renderMarkdownPreview,
   renderSummaryTemplate,
   sanitizeSlugInput,
-  swapCompareLocales,
-  switchActiveLocale,
-  switchCompareLocale,
   shareDuplicateFields,
   type Transport,
   type TransportResponse,
@@ -148,58 +143,6 @@ test("getCollectionLocales orders default locale first", () => {
 
   assertEquals(getCollectionLocales(i18nCol, schema), ["ja", "en"]);
   assertEquals(getCollectionLocales(plainCol, schema), ["default"]);
-});
-
-test("renderMarkdownPreview renders CommonMark headings, lists, and fenced code blocks", () => {
-  const md = [
-    "# Title",
-    "",
-    "- First",
-    "- Second",
-    "",
-    "```ts",
-    "const x = 1;",
-    "```",
-  ].join("\n");
-
-  const html = renderMarkdownPreview(md);
-
-  assertContains(html, "<h1>Title</h1>");
-  assertContains(html, "<ul>");
-  assertContains(html, "<li>First</li>");
-  assertContains(html, '<code class="language-ts">const x = 1;');
-});
-
-test("renderMarkdownPreview renders GFM tables, strikethrough, and task lists", () => {
-  const md = [
-    "~~old~~",
-    "",
-    "- [x] done",
-    "- [ ] todo",
-    "",
-    "| Name | Role |",
-    "| --- | --- |",
-    "| Alice | Admin |",
-  ].join("\n");
-
-  const html = renderMarkdownPreview(md);
-
-  assertContains(html, "<del>old</del>");
-  assertContains(html, 'type="checkbox"');
-  assertContains(html, "checked");
-  assertContains(html, "<table>");
-  assertContains(html, "<td>Alice</td>");
-});
-
-test("renderMarkdownPreview strips unsafe HTML and javascript links", () => {
-  const md = "Hello <script>alert(1)</script> <img src=x onerror=alert(2)> [click](javascript:alert(3))";
-
-  const html = renderMarkdownPreview(md);
-
-  assertContains(html, "Hello");
-  assertNotContains(html, "<script");
-  assertNotContains(html, "onerror");
-  assertNotContains(html.toLowerCase(), "javascript:");
 });
 
 test("extractMarkdownHeadings collects headings and ignores fenced code blocks", () => {
@@ -321,80 +264,6 @@ test("getLocaleStatus prioritizes draft over published and defaults to missing",
 
     assertEquals(actual, c.expected);
   }
-});
-
-test("chooseDefaultCompareLocale picks source locale or first alternate", () => {
-  const cases = [
-    { locales: ["ja"], active: "ja", expected: null },
-    { locales: ["ja", "en"], active: "ja", expected: "en" },
-    { locales: ["ja", "en"], active: "en", expected: "ja" },
-    { locales: ["ja", "en", "zh"], active: "zh", expected: "ja" },
-  ] as const;
-
-  for (const c of cases) {
-    assertEquals(chooseDefaultCompareLocale(c.locales, c.active), c.expected);
-  }
-});
-
-test("switchActiveLocale auto-swaps when choosing the current compare locale", () => {
-  const locales = ["ja", "en", "zh"] as const;
-  const cases = [
-    {
-      pair: { activeLocale: "ja", compareLocale: null },
-      next: "en",
-      expected: { activeLocale: "en", compareLocale: null },
-    },
-    {
-      pair: { activeLocale: "ja", compareLocale: "en" },
-      next: "zh",
-      expected: { activeLocale: "zh", compareLocale: "en" },
-    },
-    {
-      pair: { activeLocale: "ja", compareLocale: "en" },
-      next: "en",
-      expected: { activeLocale: "en", compareLocale: "ja" },
-    },
-  ] as const;
-
-  for (const c of cases) {
-    assertEquals(switchActiveLocale(c.pair, c.next, locales), c.expected);
-  }
-});
-
-test("switchCompareLocale auto-swaps when choosing the current active locale", () => {
-  const locales = ["ja", "en", "zh"] as const;
-  const cases = [
-    {
-      pair: { activeLocale: "ja", compareLocale: "en" },
-      next: null,
-      expected: { activeLocale: "ja", compareLocale: null },
-    },
-    {
-      pair: { activeLocale: "ja", compareLocale: "en" },
-      next: "zh",
-      expected: { activeLocale: "ja", compareLocale: "zh" },
-    },
-    {
-      pair: { activeLocale: "ja", compareLocale: "en" },
-      next: "ja",
-      expected: { activeLocale: "en", compareLocale: "ja" },
-    },
-  ] as const;
-
-  for (const c of cases) {
-    assertEquals(switchCompareLocale(c.pair, c.next, locales), c.expected);
-  }
-});
-
-test("swapCompareLocales swaps active and compare locales when comparing", () => {
-  assertEquals(
-    swapCompareLocales({ activeLocale: "ja", compareLocale: "en" }),
-    { activeLocale: "en", compareLocale: "ja" },
-  );
-  assertEquals(
-    swapCompareLocales({ activeLocale: "ja", compareLocale: null }),
-    { activeLocale: "ja", compareLocale: null },
-  );
 });
 
 test("buildEntryFilePath matches LocalGitStore layout", () => {
