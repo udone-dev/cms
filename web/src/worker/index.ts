@@ -9,8 +9,8 @@ import { Site, type Versions } from "./site.ts";
 
 /** See the README, "In the browser alone". */
 export interface Env {
-  readonly REPO: string;
-  readonly BRANCH: string;
+  /** Not there until it is given to the Worker. */
+  readonly SITES?: string;
   readonly GITHUB_APP_ID: string;
   readonly GITHUB_APP_KEY: string;
   readonly ACCESS_TEAM: string;
@@ -21,27 +21,28 @@ const maxUpload = 10 << 20;
 const base = "/app/api/";
 
 // Kept between requests for their keys and tokens. A Worker has one Env.
-let kept: { readonly access: Access; readonly repository: Repository } | null = null;
+let kept: { readonly access: Access; readonly sites: Sites } | null = null;
+
+/** Where each site is kept, by its name: its repository's, as owner/name. */
+export type Sites = ReadonlyMap<string, Repository>;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     kept ??= {
       access: new Access(env.ACCESS_TEAM, env.ACCESS_AUD),
-      repository: new GitHub({
-        appId: env.GITHUB_APP_ID,
-        appKey: env.GITHUB_APP_KEY,
-        repo: env.REPO,
-        branch: env.BRANCH,
-      }),
+      sites: new Map((env.SITES ?? "").split(/\s+/).filter(Boolean).map((site) => {
+        const [, repo = site, branch = "main"] = /^(.+?)@(.+)$/.exec(site) ?? [];
+        return [repo, new GitHub({ appId: env.GITHUB_APP_ID, appKey: env.GITHUB_APP_KEY, repo, branch })];
+      })),
     };
     const writer = await kept.access.who(request);
     if (writer === null) return Response.json({ error: "sign in again" }, { status: 401 });
-    return answer(request, env.REPO, kept.repository, writer);
+    return answer(request, kept.sites, writer);
   },
 };
 
 /** Answers what the editor asks, as internal/server does for `udonecms serve`. `writer` is an email address. */
-export async function answer(request: Request, siteId: string, repository: Repository, writer: string): Promise<Response> {
+export async function answer(request: Request, sites: Sites, writer: string): Promise<Response> {
   try {
     // A form of another website cannot set this header.
     if (request.method !== "GET" && request.headers.get("X-Requested-With") !== "udone-cms") {
@@ -49,14 +50,28 @@ export async function answer(request: Request, siteId: string, repository: Repos
     }
     const path = new URL(request.url).pathname;
     if (!path.startsWith(base)) throw new RequestError(404, "not found");
-    const [area = "", name = "", entries, slug = "", action] = path.slice(base.length).split("/").map(decodeURIComponent);
-    switch (`${request.method} ${area}`) {
+    const parts = path.slice(base.length).split("/").map(decodeURIComponent);
+    switch (`${request.method} ${parts[0] ?? ""}`) {
       case "GET health": {
-        const health: HealthResponse = { ok: true, siteId, preview: false, draftPreview: false, siteState: true, auth: false };
+        const names = [...sites.keys()];
+        const health: HealthResponse = {
+          ok: true,
+          siteId: names[0] ?? "",
+          sites: names,
+          preview: false,
+          draftPreview: false,
+          siteState: true,
+          auth: false,
+        };
         return Response.json(health);
       }
       case "GET auth": // by Access, before the editor
         return Response.json({ authEnabled: false });
+    }
+    const [owner = "", repo = "", area = "", name = "", entries, slug = "", action] = parts;
+    const repository = sites.get(`${owner}/${repo}`);
+    if (repository === undefined) throw new RequestError(404, "there is no such site here; load the page again");
+    switch (`${request.method} ${area}`) {
       case "GET site":
         return Response.json(await siteState(repository));
       case "GET schema":

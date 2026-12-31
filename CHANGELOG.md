@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- The editor can be a page that people sign in to, with nothing to install: a Cloudflare Worker that commits to GitHub. See [In the browser alone](./README.md#in-the-browser-alone). Each commit names whoever published, by the email address they signed in with. The editor says when the site is being updated, and when that failed, if the GitHub App may read checks.
+- The editor can be a page that people sign in to, with nothing to install: a Cloudflare Worker that commits to GitHub. It is for one site or several. See [In the browser alone](./README.md#in-the-browser-alone). Each commit names whoever published, by the email address they signed in with. The editor says when the site is being updated, and when that failed, if the GitHub App may read checks.
 - **Fixed:** publishing silently took the place of what someone else had published since the draft was begun, as from another computer. It is refused now, and the editor says so when the entry is opened or come back to; "Keep mine" publishes over it all the same.
 - What the editor has to say shows in the top bar, where it is seen from anywhere in a long entry.
 - Fixed: while the list of another collection loaded, Publish put the open entry into that collection.

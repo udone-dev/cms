@@ -70,13 +70,12 @@ const news = (): FakeRepository =>
 
 async function ask(repository: Repository, method: string, path: string, body?: unknown): Promise<[number, unknown]> {
   const res = await answer(
-    new Request(`https://cms.example/app/api/${path}`, {
+    new Request(`https://cms.example/app/api/owner/site/${path}`, {
       method,
       headers: { "X-Requested-With": "udone-cms" },
       body: body instanceof FormData ? body : JSON.stringify(body),
     }),
-    "site",
-    repository,
+    new Map([["owner/site", repository]]),
     "a@example.com",
   );
   return [res.status, await res.json()];
@@ -189,9 +188,8 @@ test("refuses a change that a form of another website could send", async () => {
   const repository = news();
 
   const res = await answer(
-    new Request("https://cms.example/app/api/collections/news/entries/new", { method: "DELETE" }),
-    "site",
-    repository,
+    new Request("https://cms.example/app/api/owner/site/collections/news/entries/new", { method: "DELETE" }),
+    new Map([["owner/site", repository]]),
     "a@example.com",
   );
 
@@ -223,4 +221,22 @@ test("keeps two uploads of one name apart, and builds no site for them", async (
   assertEquals(sent, [{ url: "/uploads/image-7692c3ad.png" }, { url: "/uploads/image-3fc4ccfe.png" }]);
   assertEquals(repository.files.get("src/uploads/image-3fc4ccfe.png"), "two");
   assertEquals(repository.messages.every((message) => message.endsWith("[skip ci]")), true);
+});
+
+test("answers for the site that is named, and for none that is not there", async () => {
+  const other = new FakeRepository();
+  const sites = new Map([["owner/site", news()], ["owner/other", other]]);
+  const get = async (path: string): Promise<unknown> =>
+    (await answer(new Request(`https://cms.example/app/api/${path}`), sites, "a@example.com")).json();
+
+  assertEquals(await get("owner/other/collections/news/entries"), []);
+  assertEquals(await get("owner/none/collections/news/entries"), { error: "there is no such site here; load the page again" });
+});
+
+test("names the sites to choose from", async () => {
+  const sites = new Map([["owner/site", news()], ["owner/other", news()]]);
+
+  const res = await answer(new Request("https://cms.example/app/api/health"), sites, "a@example.com");
+
+  assertEquals((await res.json()).sites, ["owner/site", "owner/other"]);
 });

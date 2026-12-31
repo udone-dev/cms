@@ -116,6 +116,8 @@ export interface PreviewResponse {
 export interface HealthResponse {
   readonly ok: boolean;
   readonly siteId: string;
+  /** The sites to choose from, if this server has a choice; api/<site>/ is then what api/ is of a single one. */
+  readonly sites?: readonly string[];
   readonly preview: boolean;
   readonly draftPreview: boolean;
   readonly previewUrl?: string;
