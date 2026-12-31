@@ -40,7 +40,7 @@
 - **Fixed:** the buttons of the Markdown bar, and an upload, took away what Ctrl+Z could undo.
 - Fixed: the outline of a long entry showed its headings squeezed together, and led to a place near the heading, not to it.
 - Markdown is styled in the field where one writes it: headings are large, bold text is bold, and the marks step back. What is saved is the Markdown as typed. Ctrl+F searches and replaces in it.
-- The live page is a small window over the editor, not half of the screen. Drag it by its bar, or enlarge it to most of the screen; Escape takes it back. Ctrl+P hides and shows it. Split and Preview are gone, since the text is styled where one writes it.
+- The live page has all of the width, not half of it: Edit and Live page switch between writing and the page, as does Ctrl+P. Split and Preview are gone, since the text is styled where one writes it.
 
 ## [v0.4.0] - 2026-12-27
 

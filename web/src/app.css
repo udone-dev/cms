@@ -236,124 +236,68 @@
     max-width: var(--compare-max-w);
   }
 
-  /* Leaves the small window its room. Compare needs all of it, and is under it. */
-  @media (min-width: 1180px) and (max-width: 1600px) {
-    .shell.live .workspace:not(.comparing-wide) {
-      max-width: min(var(--editor-max-w), 100% - 288px);
-      margin-left: 0;
-      padding-right: var(--space-4);
-    }
-  }
-
-  /* The live page: a small window over the editor, or most of the screen. */
-  .live-pane {
-    --live-w: 272px;
-    --live-h: 340px;
-    position: fixed;
-    inset: clamp(var(--space-2), var(--live-y, 100vh), calc(100vh - var(--live-h) - var(--space-5))) auto auto
-      clamp(var(--space-2), var(--live-x, 100%), calc(100% - var(--live-w) - var(--space-4)));
-    z-index: 15;
-    width: var(--live-w);
-    height: var(--live-h);
+  /* The live page takes the place of the fields, and all the width there is. */
+  .shell.live .workspace {
     max-width: none;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 12px 40px rgba(17, 24, 39, 0.18);
-    overflow: hidden;
+    padding-bottom: var(--space-5);
   }
 
-  .live-pane[open] {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .live-pane:modal {
-    inset: var(--space-5);
-    width: auto;
-    height: auto;
-  }
-
-  .live-pane::backdrop {
-    background: rgba(17, 24, 39, 0.5);
-  }
-
-  .live-view {
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  .live-bar {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-4);
-    border-bottom: 1px solid var(--border);
-    font-size: var(--text-caption);
-    white-space: nowrap;
-    cursor: grab;
-    user-select: none;
-    touch-action: none;
-  }
-
-  .live-pane:modal .live-bar {
-    cursor: default;
-  }
-
-  .live-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--ok-fg);
-  }
-
-  .live-pane.behind .live-dot {
-    background: var(--warn-fg);
+  .shell.live :is(.entry-card, .editor-form, #compare-toggle-btn) {
+    display: none;
   }
 
   .live-note {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--muted);
+    margin: 0 0 var(--space-2);
+    color: var(--warn-fg);
+    font-size: var(--text-caption);
   }
 
-  #live-toggle-btn[aria-pressed="true"] {
-    border-color: var(--focus);
+  .live-note:empty {
+    display: none;
   }
 
-  /* Small, the page is laid out twice as wide and drawn at half the size. */
   .live-frame {
     display: block;
-    width: 200%;
-    height: 200%;
-    border: 0;
-    background: #fff;
-    transform: scale(0.5);
-    transform-origin: 0 0;
-  }
-
-  .live-pane:modal .live-frame {
     width: 100%;
-    height: 100%;
-    transform: none;
+    height: calc(100vh - 116px);
+    min-height: 320px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: #fff;
   }
 
-  .live-size-btn {
-    flex-shrink: 0;
-    padding: var(--space-1) var(--space-2);
-    border: 0;
+  .view-switch {
+    display: flex;
+    padding: 2px;
     border-radius: var(--radius-sm);
     background: var(--surface-subtle);
-    color: var(--text);
+  }
+
+  .view-switch[hidden] {
+    display: none;
+  }
+
+  .view-switch button {
+    min-height: calc(var(--control-h) - 4px);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--muted);
     font: inherit;
-    font-weight: 600;
+    font-size: var(--text-control);
+    white-space: nowrap;
     cursor: pointer;
+  }
+
+  .view-switch button:hover {
+    color: var(--text);
+  }
+
+  .view-switch button[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-focus);
   }
 
   .compare-header-row,

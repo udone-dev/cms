@@ -176,10 +176,10 @@ const els = {
   newerNotice: requireElement<HTMLDivElement>("newer-notice"),
   takeNewerBtn: requireElement<HTMLButtonElement>("take-newer-btn"),
   keepMineBtn: requireElement<HTMLButtonElement>("keep-mine-btn"),
-  livePane: requireElement<HTMLDialogElement>("live-pane"),
-  liveBar: requireElement<HTMLElement>("live-bar"),
-  liveSizeBtn: requireElement<HTMLButtonElement>("live-size-btn"),
-  liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
+  livePane: requireElement<HTMLElement>("live-pane"),
+  viewSwitch: requireElement<HTMLElement>("view-switch"),
+  editViewBtn: requireElement<HTMLButtonElement>("edit-view-btn"),
+  liveViewBtn: requireElement<HTMLButtonElement>("live-view-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
   saveBtn: requireElement<HTMLButtonElement>("save-btn"),
   statusBanner: requireElement<HTMLElement>("status-banner"),
@@ -334,8 +334,8 @@ function uploadsIn(content: string): ReadonlyMap<string, Blob> {
 /** Null where nothing tells how the site gets on, as with `udonecms serve`. */
 let siteStatus: SiteStatus | null = null;
 
-// Beside the editor there has to be room for it; else it is a click away.
-let liveOn = matchMedia("(min-width: 1180px)").matches;
+/** Whether the live page is wanted in place of the fields. */
+let liveOn = false;
 const livePage = new LivePage(els.livePane, currentDraft);
 
 /** The URL of the site's page that shows drafts of the collection, or null. */
@@ -356,14 +356,23 @@ function currentDraft(): Draft | null {
 function renderLive(): void {
   const page = draftPage();
   const shown = page !== null && liveOn && state.slug !== null;
-  els.liveToggleBtn.hidden = page === null;
-  els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
-  // Not show(), which would take the caret from the text.
-  if (shown) els.livePane.open = true;
-  else els.livePane.close();
-  els.liveSizeBtn.textContent = els.livePane.matches(":modal") ? "Shrink" : "Enlarge";
-  els.livePane.parentElement?.classList.toggle("live", shown);
+  els.viewSwitch.hidden = page === null || state.slug === null;
+  els.editViewBtn.setAttribute("aria-pressed", String(!shown));
+  els.liveViewBtn.setAttribute("aria-pressed", String(shown));
+  els.livePane.hidden = !shown;
+  els.appShell.classList.toggle("live", shown);
   if (shown) livePage.follow();
+}
+
+let editedAt: { readonly top: number; readonly focused: Element | null } = { top: 0, focused: null };
+/** Shows the live page in place of the fields, or the fields again where one was. */
+function setLive(on: boolean): void {
+  if (on === liveOn) return;
+  if (on) editedAt = { top: scrollY, focused: document.activeElement };
+  liveOn = on;
+  renderLive();
+  scrollTo(0, on ? 0 : editedAt.top);
+  if (!on && editedAt.focused instanceof HTMLElement) editedAt.focused.focus({ preventScroll: true });
 }
 
 function setSidebarCollapsed(collapsed: boolean): void {
@@ -914,6 +923,7 @@ async function lookForNewer(): Promise<void> {
 
 /** Opens an entry as it is on the site, with what is written since. */
 function openEntry(slug: string, isNew: boolean, published: Locales, versions: Readonly<Record<string, string>>): void {
+  editedAt = { top: 0, focused: null };
   unkept = false;
   state.slug = slug;
   state.isNew = isNew;
@@ -943,6 +953,7 @@ function randomSlugSuffix(): string {
 }
 
 function startNewEntry(): void {
+  setLive(false);
   clearStatus();
   openings++;
   state.shared = null;
@@ -1635,11 +1646,7 @@ function renderField(
           { key: "Mod-i", run: () => format(italic) },
           { key: "Mod-k", run: () => format(link) },
         ],
-        covered: () => {
-          const pane = els.livePane.getBoundingClientRect(); // all 0 when it is closed
-          const over = pane.left < input.dom.getBoundingClientRect().right && pane.top > innerHeight / 2 - pane.height / 2;
-          return { top: barBottom(), bottom: pane.height > 0 && over ? innerHeight - pane.top : 0 };
-        },
+        covered: () => barBottom(),
       });
 
       // Where the text begins once one has scrolled and the bars stick to the top.
@@ -2558,39 +2565,8 @@ els.deleteEntryBtn.addEventListener("click", () => {
   els.moreMenu.open = false;
   void deleteCurrentEntry();
 });
-/** Opens the live page large over the editor, or takes it back to its small window. */
-function enlargeLive(large: boolean): void {
-  els.livePane.close(); // since an open dialog cannot become a modal one
-  if (large) els.livePane.showModal();
-  renderLive();
-}
-els.liveSizeBtn.addEventListener("click", () => enlargeLive(!els.livePane.matches(":modal")));
-els.livePane.addEventListener("cancel", (e) => {
-  e.preventDefault();
-  enlargeLive(false);
-});
-els.livePane.addEventListener("click", (e) => {
-  if (e.target === els.livePane && els.livePane.matches(":modal")) enlargeLive(false); // the backdrop
-});
-
-els.liveBar.addEventListener("mousedown", (e) => e.preventDefault()); // the caret stays in the text
-let grabbedAt = { x: 0, y: 0 };
-els.liveBar.addEventListener("pointerdown", (e) => {
-  if (els.livePane.matches(":modal") || e.target === els.liveSizeBtn) return;
-  const { left, top } = els.livePane.getBoundingClientRect();
-  grabbedAt = { x: e.clientX - left, y: e.clientY - top };
-  els.liveBar.setPointerCapture(e.pointerId);
-});
-els.liveBar.addEventListener("pointermove", (e) => {
-  if (!els.liveBar.hasPointerCapture(e.pointerId)) return;
-  els.livePane.style.setProperty("--live-x", `${e.clientX - grabbedAt.x}px`);
-  els.livePane.style.setProperty("--live-y", `${e.clientY - grabbedAt.y}px`);
-});
-
-els.liveToggleBtn.addEventListener("click", () => {
-  liveOn = !liveOn;
-  updateBadgesAndActions();
-});
+els.editViewBtn.addEventListener("click", () => setLive(false));
+els.liveViewBtn.addEventListener("click", () => setLive(true));
 els.previewDraftBtn.addEventListener("click", () => {
   void previewDraft();
 });
@@ -2663,7 +2639,7 @@ globalThis.addEventListener("keydown", (e) => {
   }
   if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && draftPage() !== null) {
     e.preventDefault();
-    els.liveToggleBtn.click();
+    setLive(!liveOn);
   }
 });
 

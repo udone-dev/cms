@@ -104,7 +104,10 @@
               <button id="compare-toggle-btn" class="btn-ghost topbar-icon-btn" type="button" aria-pressed="false">Compare</button>
             </div>
             <span id="topbar-sep" class="topbar-sep" aria-hidden="true" hidden></span>
-            <button id="live-toggle-btn" class="btn-ghost" type="button" aria-pressed="true" hidden>Live page</button>
+            <div id="view-switch" class="view-switch" role="group" aria-label="View" hidden>
+              <button id="edit-view-btn" type="button" aria-pressed="true">Edit</button>
+              <button id="live-view-btn" type="button" aria-pressed="false" title="The page as it will be on the site (Ctrl+P)">Live page</button>
+            </div>
             <button id="preview-draft-btn" class="btn-ghost" type="button" hidden>Preview</button>
             <button id="save-btn" class="btn-primary" type="button" disabled>Publish</button>
             <details id="more-menu" class="more-menu" hidden>
@@ -138,18 +141,11 @@
           <div id="entry-meta" class="entry-meta-bar"></div>
         </section>
         <form id="editor-form" class="editor-form" novalidate></form>
-      </main>
-      <dialog id="live-pane" class="live-pane" aria-label="Live page">
-        <header id="live-bar" class="live-bar">
-          <span class="live-dot" aria-hidden="true"></span>
-          <strong>As on the site</strong>
-          <span class="live-note"></span>
-          <button id="live-size-btn" class="live-size-btn" type="button">Enlarge</button>
-        </header>
-        <div class="live-view">
+        <section id="live-pane" class="live-pane" aria-label="Live page" hidden>
+          <p class="live-note" role="status"></p>
           <iframe class="live-frame" title="The page as it will be"></iframe>
-        </div>
-      </dialog>
+        </section>
+      </main>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

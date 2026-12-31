@@ -8,7 +8,7 @@ import { assertEquals } from "./test_assert.ts";
 /** An input on the page with this text, and what it tells of changes. */
 function shown(text: string): { readonly input: EditorView; readonly changes: readonly string[] } {
   const changes: string[] = [];
-  const input = markdownInput({ text, label: "本文", onChange: (next) => changes.push(next), keys: [], covered: () => ({ top: 0, bottom: 0 }) });
+  const input = markdownInput({ text, label: "本文", onChange: (next) => changes.push(next), keys: [], covered: () => 0 });
   document.body.replaceChildren(input.dom);
   return { input, changes };
 }

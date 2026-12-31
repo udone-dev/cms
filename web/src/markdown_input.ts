@@ -14,8 +14,8 @@ export interface MarkdownInputOptions {
   readonly onChange: (text: string) => void;
   /** They come before those the input has by itself. */
   readonly keys: readonly KeyBinding[];
-  /** How much of the window is behind other things, from its top and from its bottom. */
-  readonly covered: () => { readonly top: number; readonly bottom: number };
+  /** How much of the top of the window is behind bars that stick there. */
+  readonly covered: () => number;
 }
 
 /**
@@ -34,10 +34,7 @@ export function markdownInput({ text, label, onChange, keys, covered }: Markdown
         looks,
         EditorView.lineWrapping,
         EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "true", autocorrect: "on", autocapitalize: "on" }),
-        EditorView.scrollMargins.of(() => {
-          const { top, bottom } = covered();
-          return { top, bottom: bottom + 64 };
-        }),
+        EditorView.scrollMargins.of(() => ({ top: covered(), bottom: 64 })),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChange(update.state.doc.toString());
         }),
