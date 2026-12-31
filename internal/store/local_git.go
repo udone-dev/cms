@@ -399,7 +399,7 @@ func (s *LocalGitStore) SaveEntry(
 		}, nil
 	}
 
-	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
+	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, stageWritten, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
 	if err != nil {
 		return nil, err
 	}
@@ -429,8 +429,8 @@ func (s *LocalGitStore) SaveEntry(
 }
 
 // DeleteEntry removes all existing locale files for a collection entry, runs the
-// build hook before committing (rolling back files on build failure), and optionally
-// commits and pushes the deletion to Git.
+// build hook before committing, and optionally commits and pushes the deletion to
+// Git. The files are put back if the build or the commit fails.
 func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug string) (*SaveResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -485,9 +485,9 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 		}, nil
 	}
 
-	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, removed, fmt.Sprintf("cms(%s): delete %s", collectionName, slug))
+	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, stageRemoved, removed, fmt.Sprintf("cms(%s): delete %s", collectionName, slug))
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, s.restoreSnapshots(snaps), s.unstage(ctx, removed))
 	}
 
 	s.logger.Info("entry deleted",
@@ -535,7 +535,7 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 	}
 
 	if s.autoCommit && s.hasGitDir() {
-		if _, err := s.gitCommit(ctx, []string{relPath}, fmt.Sprintf("cms(media): upload %s", safe)); err != nil {
+		if _, err := s.gitCommit(ctx, stageWritten, []string{relPath}, fmt.Sprintf("cms(media): upload %s", safe)); err != nil {
 			return "", err
 		}
 	}
@@ -670,11 +670,11 @@ func (s *LocalGitStore) buildOrRestore(ctx context.Context, snaps []fileSnapshot
 	return build
 }
 
-func (s *LocalGitStore) commitAndPush(ctx context.Context, relPaths []string, message string) (commitSHA string, pushed bool, pushErrMsg string, err error) {
+func (s *LocalGitStore) commitAndPush(ctx context.Context, stage stageCommand, relPaths []string, message string) (commitSHA string, pushed bool, pushErrMsg string, err error) {
 	if !s.autoCommit || !s.hasGitDir() {
 		return "", false, "", nil
 	}
-	sha, err := s.gitCommit(ctx, relPaths, message)
+	sha, err := s.gitCommit(ctx, stage, relPaths, message)
 	if err != nil {
 		return "", false, "", err
 	}
@@ -702,23 +702,39 @@ func (s *LocalGitStore) gitPushCurrentBranch(ctx context.Context) (string, error
 	return s.execGit(ctx, "push", "-u", "origin", branch)
 }
 
-func (s *LocalGitStore) gitCommit(ctx context.Context, relPaths []string, message string) (string, error) {
-	addArgs := append([]string{"add", "--"}, relPaths...)
-	if out, err := s.execGit(ctx, addArgs...); err != nil {
-		return "", fmt.Errorf("git add: %s: %w", strings.TrimSpace(out), err)
+// stageCommand is the Git command that stages what became of files.
+type stageCommand string
+
+const (
+	stageWritten stageCommand = "add"
+	stageRemoved stageCommand = "rm --cached --quiet --ignore-unmatch" // Git may not know the file
+)
+
+// gitCommit commits relPaths and nothing else, whatever is staged beside them. It
+// returns "" if Git has them so already.
+func (s *LocalGitStore) gitCommit(ctx context.Context, stage stageCommand, relPaths []string, message string) (string, error) {
+	if out, err := s.execGit(ctx, slices.Concat(strings.Fields(string(stage)), []string{"--"}, relPaths)...); err != nil {
+		return "", fmt.Errorf("git %s: %s: %w", stage, strings.TrimSpace(out), err)
 	}
 
-	_, err := s.execGit(ctx, "diff", "--cached", "--quiet")
-	if err == nil {
-		// Nothing staged to commit.
+	// Of the paths, commit takes only those that Git knows.
+	var changed []string
+	for _, relPath := range relPaths {
+		_, err := s.execGit(ctx, "diff", "--cached", "--quiet", "--", relPath)
+		if err == nil {
+			continue
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			return "", fmt.Errorf("git diff --cached: %w", err)
+		}
+		changed = append(changed, relPath)
+	}
+	if len(changed) == 0 {
 		return "", nil
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		return "", fmt.Errorf("git diff --cached: %w", err)
-	}
 
-	if out, err := s.execGit(ctx, "commit", "-m", message); err != nil {
+	if out, err := s.execGit(ctx, slices.Concat([]string{"commit", "-m", message, "--"}, changed)...); err != nil {
 		return "", fmt.Errorf("git commit: %s: %w", strings.TrimSpace(out), err)
 	}
 	sha, err := s.execGit(ctx, "rev-parse", "--short", "HEAD")
@@ -726,6 +742,14 @@ func (s *LocalGitStore) gitCommit(ctx context.Context, relPaths []string, messag
 		return "", fmt.Errorf("git rev-parse: %w", err)
 	}
 	return strings.TrimSpace(sha), nil
+}
+
+// unstage takes relPaths out of the next commit, also when ctx is what ended the last.
+func (s *LocalGitStore) unstage(ctx context.Context, relPaths []string) error {
+	if out, err := s.execGit(context.WithoutCancel(ctx), slices.Concat([]string{"reset", "--quiet", "--"}, relPaths)...); err != nil {
+		return fmt.Errorf("git reset: %s: %w", strings.TrimSpace(out), err)
+	}
+	return nil
 }
 
 func (s *LocalGitStore) execGit(ctx context.Context, args ...string) (string, error) {
