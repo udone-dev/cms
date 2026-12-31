@@ -58,7 +58,7 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, user *User, cha
 	}
 	cred, err := s.webauthn.FinishRegistration(waU, *sessionData, r)
 	if err != nil {
-		return fmt.Errorf("auth: finish passkey registration: %w", err)
+		return fmt.Errorf("%w: passkey registration: %w", ErrUnauthorized, err)
 	}
 	credJSON, err := json.Marshal(cred)
 	if err != nil {
@@ -125,16 +125,25 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, challengeID string, r 
 	var matchedUser *User
 	var cred *webauthn.Credential
 	if storedUserID == "" {
+		var dbErr error // which the library would report as a wrong passkey
 		cred, err = s.webauthn.FinishDiscoverableLogin(func(_, userHandle []byte) (webauthn.User, error) {
 			u, loadErr := s.userByID(ctx, string(userHandle))
 			if loadErr != nil {
+				if !errors.Is(loadErr, sql.ErrNoRows) {
+					dbErr = fmt.Errorf("auth: lookup user: %w", loadErr)
+				}
 				return nil, loadErr
 			}
 			matchedUser = u
-			return s.loadWebAuthnUser(ctx, u)
+			waU, loadErr := s.loadWebAuthnUser(ctx, u)
+			dbErr = loadErr
+			return waU, loadErr
 		}, *sessionData, r)
+		if dbErr != nil {
+			return "", nil, dbErr
+		}
 		if err != nil {
-			return "", nil, fmt.Errorf("auth: finish discoverable passkey login: %w", err)
+			return "", nil, fmt.Errorf("%w: passkey login: %w", ErrUnauthorized, err)
 		}
 	} else {
 		matchedUser, err = s.userByID(ctx, storedUserID)
@@ -150,7 +159,7 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, challengeID string, r 
 		}
 		cred, err = s.webauthn.FinishLogin(waU, *sessionData, r)
 		if err != nil {
-			return "", nil, fmt.Errorf("auth: finish passkey login: %w", err)
+			return "", nil, fmt.Errorf("%w: passkey login: %w", ErrUnauthorized, err)
 		}
 	}
 
@@ -206,6 +215,10 @@ func (s *Service) saveWebAuthnSession(ctx context.Context, userID, kind string, 
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return "", fmt.Errorf("auth: marshal webauthn session: %w", err)
+	}
+	// Anyone may ask for a challenge and not use it, so they must not pile up.
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM webauthn_sessions WHERE expires_at < ?`, s.now().Unix()); err != nil {
+		return "", fmt.Errorf("auth: delete expired webauthn sessions: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO webauthn_sessions (id, user_id, kind, data_json, expires_at) VALUES (?, ?, ?, ?, ?)`,

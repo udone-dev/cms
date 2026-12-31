@@ -233,6 +233,14 @@ test("answers for the site that is named, and for none that is not there", async
   assertEquals(await get("owner/none/collections/news/entries"), { error: "there is no such site here; load the page again" });
 });
 
+test("serves a site whose owner is named as a route is", async () => {
+  const sites = new Map([["health/site", news()]]);
+
+  const res = await answer(new Request("https://cms.example/app/api/health/site/schema"), sites, "a@example.com");
+
+  assertEquals((await res.json()).collections.length, 1);
+});
+
 test("names the sites to choose from", async () => {
   const sites = new Map([["owner/site", news()], ["owner/other", news()]]);
 

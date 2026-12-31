@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"slices"
@@ -68,6 +69,8 @@ type Service struct {
 
 	rateMu sync.Mutex
 	rates  map[string][]time.Time
+	// ratesSwept is when addresses not asked for lately were last dropped from rates.
+	ratesSwept time.Time
 }
 
 // NewService initializes a Service with SQLite storage and WebAuthn configuration.
@@ -364,6 +367,10 @@ func (s *Service) allowRate(key string) bool {
 
 	now := s.now()
 	cutoff := now.Add(-rateLimitSpan)
+	if !s.ratesSwept.After(cutoff) { // anyone may ask for any address, so they must not pile up
+		maps.DeleteFunc(s.rates, func(_ string, asked []time.Time) bool { return !asked[len(asked)-1].After(cutoff) })
+		s.ratesSwept = now
+	}
 	kept := slices.DeleteFunc(s.rates[key], func(ts time.Time) bool { return !ts.After(cutoff) })
 	if len(kept) >= rateLimitMax {
 		s.rates[key] = kept
