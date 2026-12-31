@@ -57,14 +57,11 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	conn.SetMaxOpenConns(1)
 
-	pragmas := []string{
+	for _, p := range []string{
+		"PRAGMA journal_mode = WAL;", // no effect on ":memory:"
 		"PRAGMA foreign_keys = ON;",
 		"PRAGMA busy_timeout = 5000;",
-	}
-	if path != ":memory:" {
-		pragmas = append([]string{"PRAGMA journal_mode = WAL;"}, pragmas...)
-	}
-	for _, p := range pragmas {
+	} {
 		if _, err := conn.ExecContext(ctx, p); err != nil {
 			return nil, errors.Join(fmt.Errorf("db: exec %q: %w", p, err), conn.Close())
 		}

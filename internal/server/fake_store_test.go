@@ -2,11 +2,8 @@ package server
 
 import (
 	"context"
-	"net/http"
+	"maps"
 
-	"github.com/go-webauthn/webauthn/protocol"
-
-	"github.com/udone-dev/cms/internal/auth"
 	"github.com/udone-dev/cms/internal/store"
 )
 
@@ -15,8 +12,10 @@ type fakeStore struct {
 	entry         *store.Entry
 	saveResult    *store.SaveResult
 	previewResult store.BuildResult
-	mediaURL      string
-	err           error
+	// versions are those of the entry now; an update from others is refused.
+	versions map[string]string
+	media    map[string][]byte
+	err      error
 }
 
 var _ contentStore = (*fakeStore)(nil)
@@ -41,9 +40,12 @@ func (f *fakeStore) GetEntry(_ context.Context, _, _ string) (*store.Entry, erro
 	return f.entry, nil
 }
 
-func (f *fakeStore) SaveEntry(_ context.Context, col, slug string, locales map[string]map[string]any, _ map[string]string, _ bool) (*store.SaveResult, error) {
+func (f *fakeStore) SaveEntry(_ context.Context, col, slug string, locales map[string]map[string]any, from map[string]string, create bool) (*store.SaveResult, error) {
 	if f.err != nil {
 		return nil, f.err
+	}
+	if !create && !maps.Equal(from, f.versions) {
+		return nil, store.ErrChanged
 	}
 	if f.saveResult != nil {
 		return f.saveResult, nil
@@ -65,18 +67,26 @@ func (f *fakeStore) DeleteEntry(_ context.Context, col, slug string) (*store.Sav
 	}, nil
 }
 
-func (f *fakeStore) SaveMedia(_ context.Context, filename string, _ []byte) (string, error) {
+func (f *fakeStore) SaveMedia(_ context.Context, filename string, data []byte) (string, error) {
 	if f.err != nil {
 		return "", f.err
 	}
-	if f.mediaURL != "" {
-		return f.mediaURL, nil
+	if f.media == nil {
+		f.media = map[string][]byte{}
 	}
+	f.media[filename] = data
 	return "/uploads/" + filename, nil
 }
 
 func (f *fakeStore) GetMedia(_ context.Context, name string) ([]byte, error) {
-	return []byte("content of " + name), f.err
+	if f.err != nil {
+		return nil, f.err
+	}
+	data, ok := f.media[name]
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	return data, nil
 }
 
 func (f *fakeStore) PreviewDraft(_ context.Context, _, _ string, _ map[string]map[string]any) (store.BuildResult, error) {
@@ -87,72 +97,4 @@ func (f *fakeStore) PreviewDraft(_ context.Context, _, _ string, _ map[string]ma
 		return f.previewResult, nil
 	}
 	return store.BuildResult{Ran: true, OK: true}, nil
-}
-
-type fakeAuth struct {
-	user  *auth.User
-	token string
-	err   error
-}
-
-var _ authService = (*fakeAuth)(nil)
-
-func (f *fakeAuth) EnsureUser(_ context.Context, email, role string) (*auth.User, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	return &auth.User{ID: "u1", Email: email, Role: role}, nil
-}
-
-func (f *fakeAuth) RequestMagicLink(_ context.Context, _ string) error {
-	return f.err
-}
-
-func (f *fakeAuth) VerifyMagicLink(_ context.Context, _ string) (string, *auth.User, error) {
-	if f.err != nil {
-		return "", nil, f.err
-	}
-	return f.token, f.user, nil
-}
-
-func (f *fakeAuth) AuthenticateSession(_ context.Context, tok string) (*auth.User, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	if f.user != nil && f.token != "" && tok == f.token {
-		return f.user, nil
-	}
-	return nil, auth.ErrUnauthorized
-}
-
-func (f *fakeAuth) RevokeSession(_ context.Context, _ string) error {
-	return f.err
-}
-
-func (f *fakeAuth) SetAuthor(_ context.Context, _, author string) error {
-	if f.err != nil {
-		return f.err
-	}
-	f.user.Author = author
-	return nil
-}
-
-func (f *fakeAuth) PasskeyCount(_ context.Context, _ string) (int, error) {
-	return 0, f.err
-}
-
-func (f *fakeAuth) BeginPasskeyRegistration(_ context.Context, _ *auth.User) (string, *protocol.CredentialCreation, error) {
-	return "c1", &protocol.CredentialCreation{}, f.err
-}
-
-func (f *fakeAuth) FinishPasskeyRegistration(_ context.Context, _ *auth.User, _, _ string, _ *http.Request) error {
-	return f.err
-}
-
-func (f *fakeAuth) BeginPasskeyLogin(_ context.Context, _ string) (string, *protocol.CredentialAssertion, error) {
-	return "c2", &protocol.CredentialAssertion{}, f.err
-}
-
-func (f *fakeAuth) FinishPasskeyLogin(_ context.Context, _ string, _ *http.Request) (string, *auth.User, error) {
-	return f.token, f.user, f.err
 }

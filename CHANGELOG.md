@@ -8,6 +8,12 @@
 - Fixed: while the list of another collection loaded, Publish put the open entry into that collection.
 - Fixed: an upload named only in letters a URL does not have, as `写真.png`, lost its extension.
 - An entry or a collection that cannot be opened says why, and so does an upload whose entry was left meanwhile.
+- Fixed: `udonecms types` wrote TypeScript that does not compile for a collection named as `2026-news` or `news & blog`, and a wrong type for an option with certain characters, as some flag emoji.
+- **Fixed, security:** with `-auth`, the requests that finish a passkey had no limit of size, so anyone who could reach the server could fill its memory. They stop at 64 KiB.
+- Fixed: `udonecms serve` could end in an error on Ctrl+C while a browser was connected.
+- Fixed: with `-addr` on `[::1]`, the previews had an address that does not open.
+- Fixed: a `-site-id` with `../` in it put the draft preview outside the temporary directory, where it deletes what it finds.
+- **Fixed, security:** with `-auth`, one answer of a passkey could sign in more than once if it was sent again at the same moment. It is good once now.
 
 ## [v0.4.0] - 2026-12-27
 
