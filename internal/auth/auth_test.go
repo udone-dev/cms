@@ -270,6 +270,20 @@ func TestService_RequestMagicLink_RateLimitSlides(t *testing.T) {
 	assert.ErrorIs(t, svc.RequestMagicLink(ctx, email), ErrRateLimited)
 }
 
+// Anyone may ask for any address, so those of long ago are not kept.
+func TestService_RequestMagicLink_ForgetsOldRequests(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	svc, _, now := testAuthService(t)
+	require.NoError(t, svc.RequestMagicLink(ctx, "a@example.com"))
+	require.NoError(t, svc.RequestMagicLink(ctx, "b@example.com"))
+	*now = now.Add(rateLimitSpan)
+	require.NoError(t, svc.RequestMagicLink(ctx, "c@example.com"))
+
+	assert.Len(t, svc.rates, 1)
+}
+
 func TestService_RequestMagicLink_ConcurrentRateLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -382,7 +382,7 @@ func (s *LocalGitStore) SaveEntry(
 
 	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, stageWritten, relPaths, fmt.Sprintf("cms(%s): update %s", collectionName, slug))
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, s.rollBack(ctx, snaps, relPaths, build))
 	}
 
 	s.logger.Info("entry saved",
@@ -468,7 +468,7 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 
 	commitSHA, pushed, pushErrMsg, err := s.commitAndPush(ctx, stageRemoved, removed, fmt.Sprintf("cms(%s): delete %s", collectionName, slug))
 	if err != nil {
-		return nil, errors.Join(err, s.restoreSnapshots(snaps), s.unstage(ctx, removed))
+		return nil, errors.Join(err, s.rollBack(ctx, snaps, removed, build))
 	}
 
 	s.logger.Info("entry deleted",
@@ -651,11 +651,26 @@ func (s *LocalGitStore) buildOrRestore(ctx context.Context, snaps []fileSnapshot
 	return build
 }
 
+// rollBack undoes a change of relPaths that Git did not commit, in the built site
+// too if it was built with the change.
+func (s *LocalGitStore) rollBack(ctx context.Context, snaps []fileSnapshot, relPaths []string, build BuildResult) error {
+	ctx = context.WithoutCancel(ctx) // half undone is worse than late
+	err := errors.Join(s.restoreSnapshots(snaps), s.unstage(ctx, relPaths))
+	if build.Ran {
+		if again := s.runBuildIn(ctx, s.rootDir); !again.OK {
+			s.logger.Warn("build after rollback failed", "output", again.Output)
+		}
+	}
+	return err
+}
+
 func (s *LocalGitStore) commitAndPush(ctx context.Context, stage stageCommand, relPaths []string, message string) (commitSHA string, pushed bool, pushErrMsg string, err error) {
 	if !s.autoCommit || !s.hasGitDir() {
 		return "", false, "", nil
 	}
-	sha, err := s.gitCommit(ctx, stage, relPaths, message)
+	// Whoever asked may leave meanwhile, and a commit that is made must not be taken
+	// for one that failed.
+	sha, err := s.gitCommit(context.WithoutCancel(ctx), stage, relPaths, message)
 	if err != nil {
 		return "", false, "", err
 	}
@@ -716,6 +731,11 @@ func (s *LocalGitStore) gitCommit(ctx context.Context, stage stageCommand, relPa
 	}
 
 	if out, err := s.execGit(ctx, slices.Concat([]string{"commit", "-m", message, "--"}, changed)...); err != nil {
+		for _, head := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD"} { // Git commits no files alone then
+			if _, headErr := s.execGit(ctx, "rev-parse", "--quiet", "--verify", head); headErr == nil {
+				return "", fmt.Errorf("%w: finish the merge or cherry-pick in the site's repository first", ErrNotAllowed)
+			}
+		}
 		return "", fmt.Errorf("git commit: %s: %w", strings.TrimSpace(out), err)
 	}
 	sha, err := s.execGit(ctx, "rev-parse", "--short", "HEAD")
@@ -725,9 +745,9 @@ func (s *LocalGitStore) gitCommit(ctx context.Context, stage stageCommand, relPa
 	return strings.TrimSpace(sha), nil
 }
 
-// unstage takes relPaths out of the next commit, also when ctx is what ended the last.
+// unstage takes relPaths out of the next commit.
 func (s *LocalGitStore) unstage(ctx context.Context, relPaths []string) error {
-	if out, err := s.execGit(context.WithoutCancel(ctx), slices.Concat([]string{"reset", "--quiet", "--"}, relPaths)...); err != nil {
+	if out, err := s.execGit(ctx, slices.Concat([]string{"reset", "--quiet", "--"}, relPaths)...); err != nil {
 		return fmt.Errorf("git reset: %s: %w", strings.TrimSpace(out), err)
 	}
 	return nil

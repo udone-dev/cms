@@ -117,7 +117,11 @@
   }
 
   /* Without the Japanese fonts by name, the browser takes those of the language. */
-  [lang]:not(:lang(ja)) {
+  [lang] {
+    font-family: var(--font-sans);
+  }
+
+  [lang]:is(:lang(zh), :lang(ko)) {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   }
 

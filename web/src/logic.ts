@@ -359,13 +359,11 @@ export function buildEntryPublicUrl(
 
 /**
  * The language to open an entry in, of `locales` with the main one first: the
- * one that is open, unless the entry has neither it nor the main one.
+ * one that was chosen, unless the entry has neither it nor the main one.
  */
-export function openingLocale(active: string, locales: readonly string[], held: readonly string[]): string {
-  const [main = "default"] = locales;
-  const open = locales.includes(active) ? active : main;
-  if (held.includes(open) || held.includes(main)) return open;
-  return locales.find((locale) => held.includes(locale)) ?? open;
+export function openingLocale(chosen: string, locales: readonly string[], held: readonly string[]): string {
+  if ([chosen, locales[0]].some((locale) => locale !== undefined && held.includes(locale))) return chosen;
+  return locales.find((locale) => held.includes(locale)) ?? chosen;
 }
 
 /** The entries with what is written of them: those that are not on the site yet come first. */
@@ -376,7 +374,7 @@ export function withDrafts(
   const slugs = new Set(entries.map((entry) => entry.slug));
   const added = [...drafts].filter(([slug]) => !slugs.has(slug)).map(([slug, locales]) => {
     const title = Object.values(locales).map((doc) => doc.title).find((value) => typeof value === "string" && value !== "");
-    return { slug, summary: typeof title === "string" ? title : slug, hasDraft: true };
+    return { slug, summary: typeof title === "string" ? title : slug, locales: Object.keys(locales), hasDraft: true };
   });
   return [...added, ...entries.map((entry) => ({ ...entry, hasDraft: drafts.has(entry.slug) }))];
 }

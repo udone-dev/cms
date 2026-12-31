@@ -530,7 +530,7 @@ func (h *handler) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Req
 	name := r.URL.Query().Get("name")
 	r.Body = http.MaxBytesReader(w, r.Body, maxPasskeyBytes)
 	if err := h.auth.FinishPasskeyRegistration(r.Context(), u, challengeID, name, r); err != nil {
-		h.refuse(w, http.StatusBadRequest, err.Error())
+		h.refusePasskey(w, http.StatusBadRequest, err)
 		return
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -560,7 +560,7 @@ func (h *handler) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Reques
 	r.Body = http.MaxBytesReader(w, r.Body, maxPasskeyBytes)
 	sess, u, err := h.auth.FinishPasskeyLogin(r.Context(), challengeID, r)
 	if err != nil {
-		h.refuse(w, http.StatusUnauthorized, err.Error())
+		h.refusePasskey(w, http.StatusUnauthorized, err)
 		return
 	}
 	h.setSessionCookie(w, sess, sessionMaxAge)
@@ -738,6 +738,15 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		h.logger.Error("request failed", "err", err)
 		h.refuse(w, http.StatusInternalServerError, "internal server error")
 	}
+}
+
+// refusePasskey answers status and why if the passkey is what is wrong, and not this server.
+func (h *handler) refusePasskey(w http.ResponseWriter, status int, err error) {
+	if errors.Is(err, auth.ErrUnauthorized) || errors.Is(err, auth.ErrInvalidToken) {
+		h.refuse(w, status, err.Error())
+		return
+	}
+	h.writeError(w, err)
 }
 
 func (h *handler) refuse(w http.ResponseWriter, status int, message string) {

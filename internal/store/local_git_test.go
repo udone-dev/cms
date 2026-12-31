@@ -603,7 +603,7 @@ func refuseCommits(tb testing.TB, dir string) string {
 	return hook
 }
 
-// What was written stays when only the commit failed, and saving again commits it.
+// A save that is not committed leaves nothing, so that it can be tried again.
 func TestLocalGitStore_SaveEntry_CommitFailure(t *testing.T) {
 	t.Parallel()
 	ctx := testContext(t)
@@ -620,12 +620,68 @@ func TestLocalGitStore_SaveEntry_CommitFailure(t *testing.T) {
 
 	_, err = save()
 	require.ErrorContains(t, err, "hook-says-no")
-	assert.Equal(t, "---\ntitle: Mine\n---\n", readTestFile(t, dir, companyJA))
+	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
+	_, err = s.SaveEntry(ctx, "posts", "new", post("New"), nil, true)
+	require.ErrorContains(t, err, "hook-says-no")
+	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
 
 	require.NoError(t, os.Remove(hook))
 	res, err := save()
 	require.NoError(t, err)
 	assert.NotEmpty(t, res.Commit)
+	_, err = s.SaveEntry(ctx, "posts", "new", post("New"), nil, true)
+	require.NoError(t, err)
+	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
+}
+
+func TestLocalGitStore_SaveEntry_DuringMerge(t *testing.T) {
+	t.Parallel()
+	dir := testGitRepo(t)
+	writeTestFile(t, dir, "README.md", "seed")
+	commitAll(t, dir)
+	runGit(t, dir, "switch", "-c", "side")
+	writeTestFile(t, dir, "side.txt", "side")
+	commitAll(t, dir)
+	runGit(t, dir, "switch", "main")
+	runGit(t, dir, "merge", "--no-ff", "--no-commit", "side")
+	s := testStore(t, Options{RootDir: dir, AutoCommit: true})
+
+	_, err := s.SaveEntry(testContext(t), "posts", "new", post("New"), nil, true)
+
+	require.ErrorIs(t, err, ErrNotAllowed)
+	assert.ErrorContains(t, err, "finish the merge")
+	assert.Equal(t, "A  side.txt", runGit(t, dir, "status", "--porcelain"), "the merge is as it was")
+}
+
+// Whoever asked may close the page while Git works.
+func TestLocalGitStore_DeleteEntry_LeftDuringCommit(t *testing.T) {
+	t.Parallel()
+	dir := testGitRepo(t)
+	seedCompanyEntry(t, dir)
+	commitAll(t, dir)
+	hook := refuseCommits(t, dir)
+	started := filepath.Join(filepath.Dir(hook), "started")
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\ntouch '"+filepath.ToSlash(started)+"'\nsleep 1\n"), 0o755))
+	sch := testSchema()
+	sch.Collections[0].Delete = true
+	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
+	ctx, leave := context.WithCancel(testContext(t))
+	defer leave()
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(started); err == nil {
+				leave()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+
+	res, err := s.DeleteEntry(ctx, "company", "index")
+
+	require.NoError(t, err)
+	require.Error(t, ctx.Err(), "left before the end")
+	assert.NotEmpty(t, res.Commit)
+	assert.NoFileExists(t, filepath.Join(dir, companyJA))
 	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
 }
 
@@ -799,12 +855,14 @@ func TestLocalGitStore_DeleteEntry_CommitFailureRestoresFiles(t *testing.T) {
 	seedCompanyEntry(t, dir)
 	commitAll(t, dir)
 	hook := refuseCommits(t, dir)
+	writeTestFile(t, dir, ".git/info/exclude", "dist\n")
 	sch := testSchema()
 	sch.Collections[0].Delete = true
-	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
+	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true, BuildCmd: "git ls-files --deleted -- src > dist"})
 
 	_, err := s.DeleteEntry(ctx, "company", "index")
 	require.ErrorContains(t, err, "hook-says-no")
+	assert.Empty(t, readTestFile(t, dir, "dist"), "the site is built again, with nothing deleted")
 	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
 
 	require.NoError(t, os.Remove(hook))
