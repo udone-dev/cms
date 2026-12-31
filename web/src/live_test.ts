@@ -28,15 +28,14 @@ test("the site's page follows the entry, and says when it cannot show it", async
   const shown = () => ({
     page: pane.querySelector("iframe")?.contentDocument?.body.textContent,
     note: pane.querySelector(".live-note")?.textContent,
-    behind: pane.classList.contains("behind"),
   });
 
   await write("first");
-  assertEquals(shown(), { page: "ja a first picture", note: "", behind: false });
+  assertEquals(shown(), { page: "ja a first picture", note: "" });
   await write("");
-  assertEquals(shown(), { page: "ja a first picture", note: "Not up to date: no content", behind: true });
+  assertEquals(shown(), { page: "ja a first picture", note: "Not up to date: no content" });
   await write("second");
-  assertEquals(shown(), { page: "ja a second picture", note: "", behind: false });
+  assertEquals(shown(), { page: "ja a second picture", note: "" });
 
   pane.remove();
 });

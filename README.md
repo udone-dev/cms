@@ -155,7 +155,7 @@ To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.js
 - `internal/auth` — Magic-link tokens, sessions, rate limiting, SMTP/Log mailers, and WebAuthn Passkeys.
 - `internal/store` — Front matter codec and `LocalGitStore` (`os.Root`, Git commit/push, isolated draft builds).
 - `internal/server` — JSON API, CSRF guard, session middleware, embedded admin UI, `/preview/`, and `/draft-preview/`.
-- `web/` — Strict TypeScript + semantic CSS admin UI (CodeMirror to write Markdown; `marked` + `DOMPurify` to show another language beside it), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
+- `web/` — Strict TypeScript + semantic CSS admin UI (CodeMirror to write Markdown), checked, tested, and built with `udone` (no Deno / no Node.js) into `internal/ui/assets/`.
 - `internal/ui` — Built admin UI assets embedded into the binary via `go:embed`.
 - `cmd/udonecms` — CLI entrypoint with graceful shutdown.
 

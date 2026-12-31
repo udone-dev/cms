@@ -85,7 +85,6 @@
     --control-h: 38px;
     --editor-max-w: 860px;
     --expanded-max-w: 1120px;
-    --compare-max-w: 1380px;
     --topbar-h: 68px; /* set as it is, by main.ts */
     --prose-w: 740px;
     --login-max-w: 420px;
@@ -216,10 +215,6 @@
     padding: 0 var(--space-8) 72px;
   }
 
-  .workspace.comparing-wide {
-    max-width: var(--compare-max-w);
-  }
-
   .shell.sidebar-collapsed {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -232,17 +227,13 @@
     max-width: var(--expanded-max-w);
   }
 
-  .shell.sidebar-collapsed .workspace.comparing-wide {
-    max-width: var(--compare-max-w);
-  }
-
   /* The live page takes the place of the fields, and all the width there is. */
   .shell.live .workspace {
     max-width: none;
     padding-bottom: var(--space-5);
   }
 
-  .shell.live :is(.entry-card, .editor-form, #compare-toggle-btn) {
+  .shell.live :is(.entry-card, .editor-form) {
     display: none;
   }
 
@@ -300,15 +291,6 @@
     box-shadow: var(--shadow-focus);
   }
 
-  .compare-header-row,
-  .compare-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: var(--space-4);
-    align-items: stretch;
-    min-width: 0;
-  }
-
   .editor-form {
     display: flex;
     flex-direction: column;
@@ -328,16 +310,6 @@
     margin-inline: auto;
   }
 
-  @media (max-width: 1120px) {
-    .compare-row {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .compare-header-row {
-      display: none;
-    }
-  }
-
   @media (max-width: 820px) {
     .shell {
       grid-template-columns: minmax(0, 1fr);
@@ -355,8 +327,7 @@
     }
 
     .field,
-    .entry-card,
-    .compare-ref-card {
+    .entry-card {
       padding: 18px var(--space-5);
     }
 
@@ -740,36 +711,6 @@
     border-radius: var(--radius-xs);
   }
 
-  .i18n-controls {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  .topbar-select {
-    width: auto;
-    min-height: var(--control-h);
-    padding: 0 var(--space-3);
-    font-size: var(--text-control);
-    font-weight: 500;
-    border-radius: var(--radius-sm);
-  }
-
-  .topbar-icon-btn {
-    min-height: var(--control-h);
-    padding: 0 var(--space-3);
-    font-size: var(--text-control);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  .topbar-icon-btn.active {
-    background: var(--focus-soft);
-    border-color: var(--info-border);
-    color: var(--focus-text);
-  }
-
   .entry-card {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -1115,7 +1056,7 @@
     }
 
     .md-tool-sep {
-      display: none; /* all the tools fit in one row beside another language */
+      display: none; /* all the tools fit in one row */
     }
   }
 
@@ -1232,174 +1173,6 @@
 
   .md-bullet {
     color: var(--focus-text);
-  }
-
-  .md-preview {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    line-break: strict;
-    font-size: var(--text-body);
-    line-height: var(--leading-prose);
-  }
-
-  .md-preview > :first-child {
-    margin-top: 0;
-  }
-
-  .md-preview > :last-child {
-    margin-bottom: 0;
-  }
-
-  .md-preview :is(h1, h2, h3, h4, h5, h6) {
-    margin: 2.2em 0 0.5em;
-    line-height: 1.5;
-    color: var(--text);
-  }
-
-  .md-preview :is(h1, h2, h3, h4, h5, h6) + :is(h2, h3, h4, h5, h6) {
-    margin-top: 0.8em;
-  }
-
-  .md-preview h1 {
-    font-size: 1.7em;
-  }
-
-  .md-preview h2 {
-    font-size: 1.5em;
-    padding-bottom: 0.25em;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .md-preview h3 {
-    font-size: 1.3em;
-  }
-
-  .md-preview h4 {
-    font-size: 1.1em;
-  }
-
-  .md-preview :is(h5, h6) {
-    font-size: 1em;
-  }
-
-  .md-preview p,
-  .md-preview :is(ul, ol, blockquote, pre, table) {
-    margin: 1.2em 0;
-  }
-
-  .md-preview :is(ul, ol) {
-    padding-left: 1.8em;
-    line-height: 1.7;
-  }
-
-  .md-preview li {
-    margin: 0.4em 0;
-  }
-
-  .md-preview li :is(ul, ol, p) {
-    margin: 0.2em 0;
-  }
-
-  .md-preview li::marker {
-    color: var(--muted);
-  }
-
-  .md-preview li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]) {
-    list-style: none;
-  }
-
-  .md-preview input[type="checkbox"] {
-    width: 1em;
-    height: 1em;
-    min-height: 0;
-    margin: 0 0.4em 0 -1.4em;
-    vertical-align: -0.1em;
-  }
-
-  .md-preview hr {
-    border: 0;
-    border-top: 1px solid var(--border);
-    margin: 2.5em 0;
-  }
-
-  .md-preview blockquote {
-    padding: 2px 0 2px 1em;
-    border-left: 3px solid var(--border);
-    color: var(--muted);
-  }
-
-  .md-preview blockquote > :first-child {
-    margin-top: 0;
-  }
-
-  .md-preview blockquote > :last-child {
-    margin-bottom: 0;
-  }
-
-  .md-preview code {
-    background: var(--surface-subtle);
-    padding: 0.2em 0.4em;
-    border-radius: var(--radius-xs);
-    font-family: var(--font-mono);
-    font-size: 0.85em;
-  }
-
-  .md-preview img {
-    max-width: 100%;
-    height: auto;
-    border-radius: var(--radius-xs);
-    vertical-align: middle;
-  }
-
-  .md-preview pre {
-    padding: 1em 1.1em;
-    border-radius: var(--radius-sm);
-    background: var(--code-bg);
-    color: var(--code-fg);
-    overflow-x: auto;
-    font-family: var(--font-mono);
-    font-size: 0.9em;
-    line-height: 1.6;
-  }
-
-  .md-preview pre code {
-    background: transparent;
-    color: inherit;
-    padding: 0;
-    font-size: inherit;
-  }
-
-  .md-preview table {
-    display: block;
-    max-width: 100%;
-    overflow-x: auto;
-    border-collapse: collapse;
-    font-size: 0.95em;
-    line-height: 1.5;
-  }
-
-  .md-preview th,
-  .md-preview td {
-    border: 1px solid var(--border);
-    padding: var(--space-2) var(--space-3);
-    background: var(--surface);
-  }
-
-  .md-preview th {
-    background: var(--surface-subtle);
-    font-weight: 600;
-  }
-
-  .md-preview th:not([align]) {
-    text-align: left;
-  }
-
-  .md-preview a {
-    color: var(--focus-text);
-  }
-
-  .md-preview del {
-    color: var(--muted);
   }
 
   .md-outline {
@@ -1657,154 +1430,9 @@
     color: var(--muted);
   }
 
-  .compare-col-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding: 0 var(--space-2);
-    min-width: 0;
-  }
-
-  .compare-col-label {
-    font-size: var(--text-eyebrow);
-    font-weight: 600;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-  }
-
-  .compare-swap-btn {
-    min-height: 32px;
-    padding: var(--space-1) 10px;
-    font-size: var(--text-caption);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  .compare-ref-select {
-    width: auto;
-    min-height: 32px;
-    padding: 2px var(--space-2);
-    font-size: var(--text-caption);
-    font-weight: 600;
-  }
-
-  .compare-ref-card {
-    min-width: 0;
-    overflow-wrap: anywhere;
-    background: var(--surface);
-    border: 1px dashed var(--border);
-    border-radius: var(--radius);
-    padding: var(--space-6) var(--space-7);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .compare-ref-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-
-  .compare-ref-meta {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .compare-locale-tag {
-    font-size: var(--text-caption);
-    font-weight: 600;
-    color: var(--muted);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    padding: 2px var(--space-2);
-  }
-
-  .compare-copy-btn {
-    min-height: 32px;
-    padding: var(--space-1) 10px;
-    font-size: var(--text-caption);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .ref-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-  }
-
-  .ref-list-item {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    padding: var(--space-3) var(--space-4);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-  }
-
-  .ref-list-title {
-    font-weight: 600;
-    font-size: var(--text-control);
-    color: var(--text);
-  }
-
-  .ref-kv-list {
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    min-width: 0;
-  }
-
-  .ref-kv {
-    display: grid;
-    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-    gap: var(--space-2);
-    align-items: baseline;
-    font-size: var(--text-control);
-    min-width: 0;
-  }
-
-  .ref-kv-label {
-    color: var(--muted);
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .ref-kv-val {
-    margin: 0;
-    color: var(--text);
-    overflow-wrap: anywhere;
-    white-space: pre-wrap;
-  }
-
-  .ref-value {
-    margin: 0;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    font-size: var(--text-body);
-    line-height: 1.65;
-    white-space: pre-wrap;
-    color: var(--text);
-  }
 }
 
 /* In no layer, since the styles that CodeMirror brings are in none and would win. */
-.md-editor .cm-editor[hidden] {
-  display: none !important;
-}
-
 .md-editor .cm-editor.cm-focused {
   outline: none;
 }

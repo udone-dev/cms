@@ -44,15 +44,6 @@ export function assertContains(haystack: string, needle: string, message?: strin
   }
 }
 
-export function assertNotContains(haystack: string, needle: string, message?: string): void {
-  if (haystack.includes(needle)) {
-    const detail = message ? `${message}: ` : "";
-    throw new Error(
-      `${detail}expected ${JSON.stringify(haystack)} not to contain ${JSON.stringify(needle)}`,
-    );
-  }
-}
-
 export async function assertRejects<E extends Error>(
   fn: () => Promise<unknown>,
   errorClass: new (...args: never[]) => E,
