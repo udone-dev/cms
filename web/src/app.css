@@ -617,11 +617,6 @@
     margin-left: auto;
   }
 
-  /* The live page shows more than the preview could. */
-  .shell.has-live .md-modes {
-    display: none;
-  }
-
   .topbar-left {
     display: flex;
     align-items: center;
@@ -1191,8 +1186,7 @@
     color: var(--focus-text);
   }
 
-  .md-tool:focus-visible,
-  .md-mode:focus-visible {
+  .md-tool:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
@@ -1220,36 +1214,6 @@
     align-items: center;
     gap: var(--space-2);
     margin-left: auto;
-  }
-
-  .md-modes {
-    display: flex;
-    padding: 2px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-subtle);
-  }
-
-  .md-mode {
-    min-height: 28px;
-    padding: 0 var(--space-2-5);
-    border: 0;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--text-caption);
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .md-mode:hover {
-    color: var(--text);
-  }
-
-  .md-mode[aria-pressed="true"] {
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: var(--shadow-focus);
   }
 
   .md-upload {
@@ -1329,8 +1293,6 @@
 
   .md-preview {
     min-width: 0;
-    min-height: 50vh;
-    padding-block: var(--space-5);
     overflow-wrap: anywhere;
     line-break: strict;
     font-size: var(--text-body);
@@ -1830,11 +1792,6 @@
     white-space: nowrap;
   }
 
-  .ref-md-preview {
-    min-height: 0;
-    padding-block: 0;
-  }
-
   .ref-list {
     display: flex;
     flex-direction: column;
@@ -1954,6 +1911,6 @@
   color: var(--muted);
 }
 
-.nested-field .md-editor :is(.cm-editor .cm-content, .md-preview) {
+.nested-field .md-editor .cm-editor .cm-content {
   min-height: 140px;
 }

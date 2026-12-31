@@ -55,12 +55,6 @@ import type {
   UserInfo,
 } from "./types.ts";
 
-interface MarkdownField {
-  /** Shows how the text reads, or the text again. */
-  readonly toggle: () => void;
-  readonly destroy: () => void;
-}
-
 interface AppState {
   schema: Schema | null;
   collection: Collection | null;
@@ -88,8 +82,8 @@ interface AppState {
   searchQuery: string;
   draftsOnly: boolean;
   sidebarCollapsed: boolean;
-  /** Those of the open entry, the first one first. */
-  markdownFields: MarkdownField[];
+  /** Those of the open entry. */
+  markdownInputs: EditorView[];
   data: Record<string, Record<string, unknown>>;
 }
 
@@ -115,7 +109,7 @@ const state: AppState = {
   searchQuery: "",
   draftsOnly: false,
   sidebarCollapsed: false,
-  markdownFields: [],
+  markdownInputs: [],
   data: {},
 };
 
@@ -366,7 +360,6 @@ function renderLive(): void {
   els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
   els.livePane.hidden = !shown;
   els.livePane.parentElement?.classList.toggle("live", shown);
-  els.appShell.classList.toggle("has-live", page !== null);
   if (shown) livePage.follow();
 }
 
@@ -1041,7 +1034,7 @@ function renderReferenceFieldCard(
     if (mdText.trim() === "") {
       body = el("p", { class: "ref-value muted" }, "—");
     } else {
-      const preview = el("div", { class: "md-preview ref-md-preview" });
+      const preview = el("div", { class: "md-preview" });
       preview.innerHTML = renderMarkdownPreview(mdText);
       body = preview;
     }
@@ -1426,8 +1419,8 @@ function renderEditor(): void {
   updateBadgesAndActions();
 
   renderLocaleTabs();
-  for (const field of state.markdownFields) field.destroy();
-  state.markdownFields = [];
+  for (const input of state.markdownInputs) input.destroy();
+  state.markdownInputs = [];
 
   const refLoc = state.compareLocale !== null && state.compareLocale !== state.activeLocale
     ? state.compareLocale
@@ -1597,8 +1590,6 @@ function renderField(
     }
 
     case "markdown": {
-      type MdMode = "edit" | "preview";
-      let mode: MdMode = "edit";
       const name = field.label || field.name;
       const mod = onMac ? "⌘" : "Ctrl+";
 
@@ -1609,7 +1600,6 @@ function renderField(
         return `${chars} chars · ~${mins} min read`;
       };
 
-      const preview = el("div", { class: "md-preview", hidden: true });
       const counter = el("span", {}, formatStats(toStringValue(value)));
       const outlinePanel = el("nav", {
         class: "md-outline",
@@ -1635,7 +1625,6 @@ function renderField(
           counter.textContent = formatStats(text);
           edited();
           updateOutline(text);
-          if (mode === "preview") preview.innerHTML = renderMarkdownPreview(text);
         },
         // On a Mac, Ctrl with these letters moves the caret and deletes.
         keys: [
@@ -1660,19 +1649,13 @@ function renderField(
           return;
         }
         outlinePanel.replaceChildren(
-          ...headings.map((h, idx) =>
+          ...headings.map((h) =>
             el(
               "button",
               {
                 type: "button",
                 class: `md-outline-item level-${Math.min(4, Math.max(1, h.level))}`,
                 onClick: () => {
-                  const heading = preview.querySelectorAll("h1, h2, h3, h4")[idx];
-                  if (mode === "preview") {
-                    if (heading === undefined) return;
-                    globalThis.scrollBy({ top: heading.getBoundingClientRect().top - barBottom() });
-                    return;
-                  }
                   input.focus();
                   input.dispatch({
                     selection: { anchor: h.offset },
@@ -1783,8 +1766,7 @@ function renderField(
         " ",
         el("code", {}, `${mod}K`),
         " Bold, italic, link  ·  ",
-        el("code", {}, "Ctrl+P"),
-        draftPage() === null ? " Preview  ·  " : " Live page  ·  ",
+        ...(draftPage() === null ? [] : [el("code", {}, "Ctrl+P"), " Live page  ·  "]),
         el("code", {}, "Ctrl+\\"),
         " Toggle sidebar  ·  Paste a URL on selected words to link them  ·  Paste or drop images to upload them",
       );
@@ -1868,13 +1850,7 @@ function renderField(
         }
       }, { capture: true });
 
-      const wrap = el("div", { class: "md-editor-wrap" }, input.dom, preview);
-      const modeBtn = (label: string, to: MdMode, title: string): HTMLButtonElement =>
-        el("button", { type: "button", class: "md-mode", title, onClick: () => setMode(to) }, label);
-      const modeBtns: Readonly<Record<MdMode, HTMLButtonElement>> = {
-        edit: modeBtn("Edit", "edit", "Write"),
-        preview: modeBtn("Preview", "preview", "Read it as an article (Ctrl+P)"),
-      };
+      const wrap = el("div", { class: "md-editor-wrap" }, input.dom);
       const head = el(
         "div",
         { class: "md-head" },
@@ -1886,7 +1862,6 @@ function renderField(
             "div",
             { class: "md-views" },
             outlineBtn,
-            el("div", { class: "md-modes", role: "group", "aria-label": "View" }, ...Object.values(modeBtns)),
           ),
         ),
         outlinePanel,
@@ -1894,33 +1869,8 @@ function renderField(
         uploadNote,
       );
 
-      const shown = (): HTMLElement => mode === "preview" ? preview : input.dom;
-
-      const setMode = (nextMode: MdMode): void => {
-        if (nextMode === mode) return;
-        // How far one has read, from 0 to 1, by what is at the top.
-        const before = shown().getBoundingClientRect();
-        const at = Math.max(0, Math.min(1, (barBottom() - before.top) / Math.max(1, before.height)));
-        mode = nextMode;
-        showMode();
-        if (at === 0) return;
-        const { top, height } = shown().getBoundingClientRect();
-        globalThis.scrollBy({ top: top + at * height - barBottom() });
-      };
-      const showMode = (): void => {
-        input.dom.hidden = mode === "preview";
-        preview.hidden = mode === "edit";
-        formatBar.hidden = mode === "preview";
-        cheatsheet.hidden = mode === "preview" || syntaxBtn.getAttribute("aria-expanded") !== "true";
-        if (mode === "preview") preview.innerHTML = renderMarkdownPreview(input.state.doc.toString());
-        for (const [of, button] of Object.entries(modeBtns)) button.setAttribute("aria-pressed", String(of === mode));
-      };
-      state.markdownFields.push({
-        toggle: () => setMode(mode === "edit" ? "preview" : "edit"),
-        destroy: () => input.destroy(),
-      });
+      state.markdownInputs.push(input);
       updateOutline(toStringValue(value));
-      showMode();
 
       return el(
         "div",
@@ -2708,10 +2658,9 @@ globalThis.addEventListener("keydown", (e) => {
     setSidebarCollapsed(!state.sidebarCollapsed);
     return;
   }
-  if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && state.markdownFields.length > 0) {
+  if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && draftPage() !== null) {
     e.preventDefault();
-    if (draftPage() === null) state.markdownFields[0]?.toggle();
-    else els.liveToggleBtn.click();
+    els.liveToggleBtn.click();
   }
 });
 
