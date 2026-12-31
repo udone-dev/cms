@@ -216,8 +216,7 @@
     padding: 0 var(--space-8) 72px;
   }
 
-  .workspace.comparing-wide,
-  .workspace:has(.md-split) {
+  .workspace.comparing-wide {
     max-width: var(--compare-max-w);
   }
 
@@ -233,70 +232,72 @@
     max-width: var(--expanded-max-w);
   }
 
-  .shell.sidebar-collapsed .workspace:is(.comparing-wide, :has(.md-split)) {
+  .shell.sidebar-collapsed .workspace.comparing-wide {
     max-width: var(--compare-max-w);
   }
 
-  .shell.live {
-    grid-template-columns: var(--sidebar-w) minmax(0, 1fr) minmax(0, 1.1fr);
-  }
-
-  .shell.live.sidebar-collapsed {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  }
-
+  /* The live page takes the place of the fields, and all the width there is. */
   .shell.live .workspace {
-    padding-inline: var(--space-6);
+    max-width: none;
+    padding-bottom: var(--space-5);
   }
 
-  .live-pane {
-    position: sticky;
-    top: 0;
-    height: 100vh;
-    display: grid;
-    grid-template-rows: auto 1fr;
-    border-left: 1px solid var(--border);
-    background: var(--surface);
-  }
-
-  .live-pane[hidden] {
+  .shell.live :is(.entry-card, .editor-form, #compare-toggle-btn) {
     display: none;
   }
 
-  .live-bar {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-3) var(--space-4);
-    border-bottom: 1px solid var(--border);
+  .live-note {
+    margin: 0 0 var(--space-2);
+    color: var(--warn-fg);
     font-size: var(--text-caption);
   }
 
-  .live-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--ok-fg);
-  }
-
-  .live-pane.behind .live-dot {
-    background: var(--warn-fg);
-  }
-
-  .live-note {
-    margin-left: auto;
-    color: var(--muted);
-  }
-
-  #live-toggle-btn[aria-pressed="true"] {
-    border-color: var(--focus);
+  .live-note:empty {
+    display: none;
   }
 
   .live-frame {
+    display: block;
     width: 100%;
-    height: 100%;
-    border: 0;
+    height: calc(100vh - 116px);
+    min-height: 320px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
     background: #fff;
+  }
+
+  .view-switch {
+    display: flex;
+    padding: 2px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+  }
+
+  .view-switch[hidden] {
+    display: none;
+  }
+
+  .view-switch button {
+    min-height: calc(var(--control-h) - 4px);
+    padding: 0 var(--space-3);
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--text-control);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .view-switch button:hover {
+    color: var(--text);
+  }
+
+  .view-switch button[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-focus);
   }
 
   .compare-header-row,
@@ -327,18 +328,6 @@
     margin-inline: auto;
   }
 
-  .md-editor-wrap.md-split {
-    display: grid;
-    gap: var(--space-5);
-    max-width: none;
-  }
-
-  @container (min-width: 640px) {
-    .md-editor-wrap.md-split {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    }
-  }
-
   @media (max-width: 1120px) {
     .compare-row {
       grid-template-columns: minmax(0, 1fr);
@@ -350,17 +339,8 @@
   }
 
   @media (max-width: 820px) {
-    .shell,
-    .shell.live,
-    .shell.live.sidebar-collapsed {
+    .shell {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .live-pane {
-      position: static;
-      height: 80vh;
-      border-left: 0;
-      border-top: 1px solid var(--border);
     }
 
     .sidebar {
@@ -1046,15 +1026,15 @@
   /* On a phone the top bar takes half of what the keyboard leaves, so it stays
      behind while one writes, unless it has something to say. */
   @media (max-width: 820px) {
-    html:has(.md-area:focus):not(:has(.topbar .status-banner:not([hidden]))) {
+    html:has(.cm-focused):not(:has(.topbar .status-banner:not([hidden]))) {
       scroll-padding-top: 96px;
     }
 
-    html:has(.md-area:focus):not(:has(.topbar .status-banner:not([hidden]))) .topbar {
+    html:has(.cm-focused):not(:has(.topbar .status-banner:not([hidden]))) .topbar {
       position: static;
     }
 
-    html:has(.md-area:focus):not(:has(.topbar .status-banner:not([hidden]))) .md-head {
+    html:has(.cm-focused):not(:has(.topbar .status-banner:not([hidden]))) .md-head {
       top: 0;
     }
   }
@@ -1101,18 +1081,41 @@
     cursor: pointer;
   }
 
+  .md-views .md-tool {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .md-views .md-tool[hidden],
+  .md-views .md-icon {
+    display: none;
+  }
+
   @container (max-width: 480px) {
     .md-format-bar {
       gap: 0;
     }
 
     .md-format-bar .md-tool {
-      min-width: 28px;
+      min-width: 24px;
+      padding: 0 2px;
+    }
+
+    .md-outline-label {
+      display: none;
+    }
+
+    .md-views .md-icon {
+      display: block;
+    }
+
+    .md-views .md-tool {
       padding: 0 var(--space-1);
     }
 
     .md-tool-sep {
-      display: none; /* all the tools fit in one row beside the live page */
+      display: none; /* all the tools fit in one row beside another language */
     }
   }
 
@@ -1126,8 +1129,7 @@
     color: var(--focus-text);
   }
 
-  .md-tool:focus-visible,
-  .md-mode:focus-visible {
+  .md-tool:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
   }
@@ -1157,36 +1159,6 @@
     margin-left: auto;
   }
 
-  .md-modes {
-    display: flex;
-    padding: 2px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-subtle);
-  }
-
-  .md-mode {
-    min-height: 28px;
-    padding: 0 var(--space-2-5);
-    border: 0;
-    border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--muted);
-    font: inherit;
-    font-size: var(--text-caption);
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .md-mode:hover {
-    color: var(--text);
-  }
-
-  .md-mode[aria-pressed="true"] {
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: var(--shadow-focus);
-  }
-
   .md-upload {
     margin: 0;
     color: var(--focus-text);
@@ -1199,60 +1171,71 @@
     border-radius: var(--radius-sm);
   }
 
-  .md-area {
-    display: block;
-    min-height: 50vh;
-    padding: var(--space-5) 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+  .md-h1,
+  .md-h2,
+  .md-h3,
+  .md-h4 {
+    font-weight: 700;
+    line-height: 1.5;
+  }
+
+  .md-h1 {
+    font-size: 1.7em;
+  }
+
+  .md-h2 {
+    font-size: 1.5em;
+  }
+
+  .md-h3 {
+    font-size: 1.3em;
+  }
+
+  .md-h4 {
+    font-size: 1.1em;
+  }
+
+  .md-strong {
+    font-weight: 700;
+  }
+
+  .md-em {
+    font-style: italic;
+  }
+
+  .md-struck {
+    text-decoration: line-through;
+  }
+
+  .md-linked {
+    color: var(--focus-text);
+  }
+
+  .md-code,
+  .md-code-line,
+  .md-table-line {
     font-family: var(--font-mono);
-    line-height: var(--leading-prose);
-    resize: none;
-    field-sizing: content;
+    font-size: 0.9em;
   }
 
-  .md-area:focus {
-    box-shadow: none;
+  .md-code {
+    padding: 0.15em 0;
+    border-radius: var(--radius-xs);
+    background: var(--surface-subtle);
   }
 
-  /* Where main.ts measures how far down a line of a text area is. */
-  .md-measure {
-    position: absolute;
-    top: 0;
-    left: 0;
-    visibility: hidden;
-    pointer-events: none;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
+  .md-mark {
+    color: var(--muted);
+    font-weight: 400;
+    opacity: 0.75;
   }
 
-  .nested-field :is(.md-area, .md-preview) {
-    min-height: 140px;
-  }
-
-  .md-editor-wrap.md-split .md-area,
-  .md-editor-wrap.md-split .md-preview {
-    height: max(360px, calc(100vh - var(--topbar-h) - 130px));
-    min-height: 0;
-    overflow-y: auto;
-  }
-
-  .md-editor-wrap.md-split .md-area {
-    field-sizing: fixed;
-    padding-right: var(--space-3);
-  }
-
-  .md-editor-wrap.md-split .md-preview {
-    padding-inline: var(--space-5);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
+  .md-bullet {
+    color: var(--focus-text);
   }
 
   .md-preview {
     min-width: 0;
-    min-height: 50vh;
-    padding-block: var(--space-5);
     overflow-wrap: anywhere;
     line-break: strict;
     font-size: var(--text-body);
@@ -1752,11 +1735,6 @@
     white-space: nowrap;
   }
 
-  .ref-md-preview {
-    min-height: 0;
-    padding-block: 0;
-  }
-
   .ref-list {
     display: flex;
     flex-direction: column;
@@ -1820,4 +1798,62 @@
     white-space: pre-wrap;
     color: var(--text);
   }
+}
+
+/* In no layer, since the styles that CodeMirror brings are in none and would win. */
+.md-editor .cm-editor[hidden] {
+  display: none !important;
+}
+
+.md-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.md-editor .cm-editor .cm-scroller {
+  font-family: inherit;
+  line-height: var(--leading-prose);
+}
+
+.md-editor .cm-editor .cm-content {
+  min-height: 50vh;
+  padding: var(--space-5) 0;
+  caret-color: var(--text);
+  line-break: strict;
+}
+
+.md-editor .cm-editor .cm-line {
+  padding: 0;
+}
+
+.md-editor .cm-editor .cm-panels {
+  z-index: 6;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.md-editor .cm-editor .cm-search {
+  padding: var(--space-2);
+  font-size: var(--text-caption);
+}
+
+.md-editor .cm-editor .cm-search :is(input, button) {
+  width: auto;
+  min-height: 28px;
+}
+
+.md-editor .cm-editor .md-code-line {
+  padding-inline: var(--space-3);
+  background: var(--surface-subtle);
+  line-height: 1.7;
+}
+
+.md-editor .cm-editor .md-quoted {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+.nested-field .md-editor .cm-editor .cm-content {
+  min-height: 140px;
 }

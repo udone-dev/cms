@@ -11,7 +11,6 @@ import {
   entryFile,
   bytesToBase64url,
   chooseDefaultCompareLocale,
-  computeSyncedScrollTop,
   countChars,
   estimateReadingMinutes,
   extractMarkdownHeadings,
@@ -33,15 +32,10 @@ import {
   withDrafts,
   switchCompareLocale,
 } from "./logic.ts";
-import {
-  continueLine,
-  insertText,
-  linkFromPaste,
-  prefixLines,
-  type TextEdit,
-  wrapBlock,
-  wrapSelection,
-} from "./markdown_edit.ts";
+import { EditorView } from "@codemirror/view";
+
+import { insertText, linkFromPaste, prefixLines, type TextEdit, wrapBlock, wrapSelection } from "./markdown_edit.ts";
+import { markdownInput, typeEdit } from "./markdown_input.ts";
 import { SiteStatus } from "./site_state.ts";
 import type {
   AuthMeResponse,
@@ -88,7 +82,8 @@ interface AppState {
   searchQuery: string;
   draftsOnly: boolean;
   sidebarCollapsed: boolean;
-  toggleMarkdownPreview: (() => void) | null;
+  /** Those of the open entry. */
+  markdownInputs: EditorView[];
   data: Record<string, Record<string, unknown>>;
 }
 
@@ -114,7 +109,7 @@ const state: AppState = {
   searchQuery: "",
   draftsOnly: false,
   sidebarCollapsed: false,
-  toggleMarkdownPreview: null,
+  markdownInputs: [],
   data: {},
 };
 
@@ -182,7 +177,9 @@ const els = {
   takeNewerBtn: requireElement<HTMLButtonElement>("take-newer-btn"),
   keepMineBtn: requireElement<HTMLButtonElement>("keep-mine-btn"),
   livePane: requireElement<HTMLElement>("live-pane"),
-  liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
+  viewSwitch: requireElement<HTMLElement>("view-switch"),
+  editViewBtn: requireElement<HTMLButtonElement>("edit-view-btn"),
+  liveViewBtn: requireElement<HTMLButtonElement>("live-view-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
   saveBtn: requireElement<HTMLButtonElement>("save-btn"),
   statusBanner: requireElement<HTMLElement>("status-banner"),
@@ -337,8 +334,8 @@ function uploadsIn(content: string): ReadonlyMap<string, Blob> {
 /** Null where nothing tells how the site gets on, as with `udonecms serve`. */
 let siteStatus: SiteStatus | null = null;
 
-// Beside the editor there has to be room for it; else it is a click away.
-let liveOn = matchMedia("(min-width: 1180px)").matches;
+/** Whether the live page is wanted in place of the fields. */
+let liveOn = false;
 const livePage = new LivePage(els.livePane, currentDraft);
 
 /** The URL of the site's page that shows drafts of the collection, or null. */
@@ -359,11 +356,23 @@ function currentDraft(): Draft | null {
 function renderLive(): void {
   const page = draftPage();
   const shown = page !== null && liveOn && state.slug !== null;
-  els.liveToggleBtn.hidden = page === null;
-  els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
+  els.viewSwitch.hidden = page === null || state.slug === null;
+  els.editViewBtn.setAttribute("aria-pressed", String(!shown));
+  els.liveViewBtn.setAttribute("aria-pressed", String(shown));
   els.livePane.hidden = !shown;
-  els.livePane.parentElement?.classList.toggle("live", shown);
+  els.appShell.classList.toggle("live", shown);
   if (shown) livePage.follow();
+}
+
+let editedAt: { readonly top: number; readonly focused: Element | null } = { top: 0, focused: null };
+/** Shows the live page in place of the fields, or the fields again where one was. */
+function setLive(on: boolean): void {
+  if (on === liveOn) return;
+  if (on) editedAt = { top: scrollY, focused: document.activeElement };
+  liveOn = on;
+  renderLive();
+  scrollTo(0, on ? 0 : editedAt.top);
+  if (!on && editedAt.focused instanceof HTMLElement) editedAt.focused.focus({ preventScroll: true });
 }
 
 function setSidebarCollapsed(collapsed: boolean): void {
@@ -378,36 +387,6 @@ function autoResize(ta: HTMLTextAreaElement): void {
   ta.style.height = `${Math.max(112, ta.scrollHeight)}px`;
 }
 
-/** Makes a change as if it was typed, so that the browser can undo it and the field hears of it. */
-function typeEdit(ta: HTMLTextAreaElement, edit: TextEdit): void {
-  if (document.activeElement !== ta) ta.focus({ preventScroll: true });
-  ta.setSelectionRange(edit.from, edit.to);
-  // Deprecated, but nothing else keeps the browser's undo.
-  const done = edit.insert === ""
-    ? edit.from === edit.to || document.execCommand("delete")
-    : document.execCommand("insertText", false, edit.insert);
-  if (!done) {
-    ta.setRangeText(edit.insert, edit.from, edit.to, "end");
-    ta.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  ta.setSelectionRange(edit.selectFrom, edit.selectTo);
-}
-
-/** How far down in a text area the line of `offset` is: a copy of the text up to there is measured. */
-function lineTop(ta: HTMLTextAreaElement, offset: number): number {
-  const style = getComputedStyle(ta);
-  const copy = el("div", { class: "md-measure" }, ta.value.slice(0, offset));
-  copy.style.font = style.font;
-  copy.style.lineHeight = style.lineHeight;
-  copy.style.width = `${ta.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)}px`;
-  const mark = el("span", {}, "x");
-  copy.append(mark);
-  document.body.append(copy);
-  const top = mark.offsetTop + parseFloat(style.paddingTop);
-  copy.remove();
-  return top;
-}
-
 /** The pictures of the Markdown toolbar, as paths in a square of 16. */
 const icons = {
   strike: "M2.5 8h11M11 4.5C10.5 3.4 9.4 3 8 3 6.3 3 5 3.8 5 5.2M5 11c.4 1.3 1.5 2 3.1 2 1.8 0 3-.9 3-2.3 0-.3 0-.5-.1-.7",
@@ -418,6 +397,7 @@ const icons = {
   list: "M6 4h8M6 8h8M6 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
   task: "M2 3h10v10H2zM4.8 8l1.8 1.8L14 3.5",
   table: "M2 3h12v10H2zM2 6.5h12M2 9.8h12M7 3v10",
+  outline: "M2.5 3.5h11M5 8h8.5M7.5 12.5h6",
   image: "M2 3h12v10H2zM2 11l3.5-3.5 3 3 2-2L14 12M10.5 6h.01",
 } as const;
 
@@ -943,6 +923,7 @@ async function lookForNewer(): Promise<void> {
 
 /** Opens an entry as it is on the site, with what is written since. */
 function openEntry(slug: string, isNew: boolean, published: Locales, versions: Readonly<Record<string, string>>): void {
+  editedAt = { top: 0, focused: null };
   unkept = false;
   state.slug = slug;
   state.isNew = isNew;
@@ -972,6 +953,7 @@ function randomSlugSuffix(): string {
 }
 
 function startNewEntry(): void {
+  setLive(false);
   clearStatus();
   openings++;
   state.shared = null;
@@ -1066,7 +1048,7 @@ function renderReferenceFieldCard(
     if (mdText.trim() === "") {
       body = el("p", { class: "ref-value muted" }, "—");
     } else {
-      const preview = el("div", { class: "md-preview ref-md-preview" });
+      const preview = el("div", { class: "md-preview" });
       preview.innerHTML = renderMarkdownPreview(mdText);
       body = preview;
     }
@@ -1451,7 +1433,8 @@ function renderEditor(): void {
   updateBadgesAndActions();
 
   renderLocaleTabs();
-  state.toggleMarkdownPreview = null;
+  for (const input of state.markdownInputs) input.destroy();
+  state.markdownInputs = [];
 
   const refLoc = state.compareLocale !== null && state.compareLocale !== state.activeLocale
     ? state.compareLocale
@@ -1621,10 +1604,6 @@ function renderField(
     }
 
     case "markdown": {
-      type MdMode = "edit" | "split" | "preview";
-      let mode: MdMode = "edit";
-      let syncRafPending = false;
-      let composing = false;
       const name = field.label || field.name;
       const mod = onMac ? "⌘" : "Ctrl+";
 
@@ -1635,74 +1614,48 @@ function renderField(
         return `${chars} chars · ~${mins} min read`;
       };
 
-      const preview = el("div", { class: "md-preview", hidden: true });
       const counter = el("span", {}, formatStats(toStringValue(value)));
       const outlinePanel = el("nav", {
         class: "md-outline",
         "aria-label": "Document outline",
         hidden: true,
       });
+      const outlineIcon = icon("outline");
+      const outlineCount = el("span", { class: "md-outline-count" });
       const outlineBtn = el("button", {
         type: "button",
         class: "md-tool",
+        title: "Outline",
+        "aria-label": "Outline",
         "aria-expanded": "false",
         hidden: true,
-      }, "Outline");
+      }, el("span", { class: "md-outline-label" }, "Outline "), outlineIcon, outlineCount);
 
-      const textarea = el(
-        "textarea",
-        {
-          class: "md-area",
-          "aria-label": name,
-          onInput: (e) => {
-            const target = e.target as HTMLTextAreaElement;
-            container[field.name] = target.value;
-            counter.textContent = formatStats(target.value);
-            edited();
-            fitHeight();
-            updateOutline(target.value);
-            if (mode !== "edit") {
-              preview.innerHTML = renderMarkdownPreview(target.value);
-            }
-          },
+      const input = markdownInput({
+        text: toStringValue(value),
+        label: name,
+        onChange: (text) => {
+          container[field.name] = text;
+          counter.textContent = formatStats(text);
+          edited();
+          updateOutline(text);
         },
-        toStringValue(value),
-      );
-
-      // Where the browser does not grow a text area with its text by itself.
-      const fitHeight = (): void => {
-        if (CSS.supports("field-sizing", "content")) return;
-        const { scrollX, scrollY } = globalThis;
-        textarea.style.height = "";
-        if (mode !== "edit") return;
-        textarea.style.height = `${textarea.scrollHeight}px`;
-        globalThis.scrollTo(scrollX, scrollY); // it may have been cut short meanwhile
-      };
-      if (!CSS.supports("field-sizing", "content")) {
-        let width = 0;
-        new ResizeObserver(() => {
-          if (textarea.clientWidth === width) return;
-          width = textarea.clientWidth;
-          fitHeight();
-        }).observe(textarea);
-      }
+        // On a Mac, Ctrl with these letters moves the caret and deletes.
+        keys: [
+          { key: "Mod-b", run: () => format(bold) },
+          { key: "Mod-i", run: () => format(italic) },
+          { key: "Mod-k", run: () => format(link) },
+        ],
+        covered: () => barBottom(),
+      });
 
       // Where the text begins once one has scrolled and the bars stick to the top.
       const barBottom = (): number => parseFloat(getComputedStyle(head).top) + head.offsetHeight;
 
-      const showLine = (offset: number): void => {
-        const top = lineTop(textarea, offset);
-        if (mode === "split") {
-          textarea.scrollTop = top;
-          return;
-        }
-        globalThis.scrollBy({ top: textarea.getBoundingClientRect().top + top - barBottom() });
-      };
-
       const updateOutline = (md: string): void => {
         const headings = extractMarkdownHeadings(md);
         outlineBtn.hidden = headings.length === 0;
-        outlineBtn.textContent = `Outline (${headings.length})`;
+        outlineCount.textContent = String(headings.length);
         if (headings.length === 0) {
           outlineBtn.setAttribute("aria-expanded", "false");
           outlinePanel.hidden = true;
@@ -1710,22 +1663,18 @@ function renderField(
           return;
         }
         outlinePanel.replaceChildren(
-          ...headings.map((h, idx) =>
+          ...headings.map((h) =>
             el(
               "button",
               {
                 type: "button",
                 class: `md-outline-item level-${Math.min(4, Math.max(1, h.level))}`,
                 onClick: () => {
-                  const heading = preview.querySelectorAll("h1, h2, h3, h4")[idx];
-                  if (mode === "preview") {
-                    if (heading === undefined) return;
-                    globalThis.scrollBy({ top: heading.getBoundingClientRect().top - barBottom() });
-                    return;
-                  }
-                  textarea.focus({ preventScroll: true });
-                  textarea.setSelectionRange(h.offset, h.offset);
-                  showLine(h.offset);
+                  input.focus();
+                  input.dispatch({
+                    selection: { anchor: h.offset },
+                    effects: EditorView.scrollIntoView(h.offset, { y: "start" }),
+                  });
                 },
               },
               h.text,
@@ -1765,22 +1714,16 @@ function renderField(
             body: form,
           });
           const snippet = `![${file.name}](${res.url})`;
-          if (composing) {
+          if (input.composing) {
             // Text put in between would break what the input method is at.
-            await new Promise((resolve) => textarea.addEventListener("compositionend", () => setTimeout(resolve), { once: true }));
+            await new Promise((resolve) => input.contentDOM.addEventListener("compositionend", () => setTimeout(resolve), { once: true }));
           }
-          if (!textarea.isConnected) {
+          if (!input.dom.isConnected) {
             showStatus(`Uploaded, but its entry is no longer open. To add it there: ${snippet}`, "ok");
             return;
           }
-          const writesElsewhere = document.activeElement !== textarea && document.activeElement !== document.body;
-          const edit = insertText(textarea.selectionStart, textarea.selectionEnd, onNewLine ? `\n${snippet}` : snippet);
-          if (writesElsewhere || textarea.hidden) {
-            textarea.setRangeText(edit.insert, edit.from, edit.to, "end");
-            textarea.dispatchEvent(new Event("input", { bubbles: true }));
-          } else {
-            typeEdit(textarea, edit);
-          }
+          const { from, to } = input.state.selection.main;
+          typeEdit(input, insertText(from, to, onNewLine ? `\n${snippet}` : snippet));
           showStatus(`Uploaded ${res.url}`, "ok");
         } catch (err) {
           showStatus(`Upload failed: ${errorMessage(err)}`, "err");
@@ -1796,26 +1739,24 @@ function renderField(
           const target = e.target as HTMLInputElement;
           const files = [...target.files ?? []];
           target.value = ""; // so that the same file can be chosen again
-          textarea.focus({ preventScroll: true });
+          input.focus();
           void uploadInlineImages(files);
         },
       });
 
-      const wrapIn = (before: string, after: string, placeholder: string) => (): void =>
-        typeEdit(
-          textarea,
-          wrapSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, before, after, placeholder),
-        );
-      const block = (before: string, after: string, placeholder: string) => (): void =>
-        typeEdit(
-          textarea,
-          wrapBlock(textarea.value, textarea.selectionStart, textarea.selectionEnd, before, after, placeholder),
-        );
-      const lines = (prefix: string, placeholder: string) => (): void =>
-        typeEdit(
-          textarea,
-          prefixLines(textarea.value, textarea.selectionStart, textarea.selectionEnd, prefix, placeholder),
-        );
+      /** Changes the text where the selection is, and goes on from there. */
+      const format = (change: (text: string, from: number, to: number) => TextEdit): boolean => {
+        const { from, to } = input.state.selection.main;
+        input.focus();
+        typeEdit(input, change(input.state.doc.toString(), from, to));
+        return true;
+      };
+      const wrapIn = (before: string, after: string, placeholder: string) => (text: string, from: number, to: number): TextEdit =>
+        wrapSelection(text, from, to, before, after, placeholder);
+      const block = (before: string, after: string, placeholder: string) => (text: string, from: number, to: number): TextEdit =>
+        wrapBlock(text, from, to, before, after, placeholder);
+      const lines = (prefix: string, placeholder: string) => (text: string, from: number, to: number): TextEdit =>
+        prefixLines(text, from, to, prefix, placeholder);
       const bold = wrapIn("**", "**", "bold");
       const italic = wrapIn("*", "*", "italic");
       const link = wrapIn("[", "](https://)", "link");
@@ -1839,14 +1780,16 @@ function renderField(
         " ",
         el("code", {}, `${mod}K`),
         " Bold, italic, link  ·  ",
-        el("code", {}, "Ctrl+P"),
-        " Split preview  ·  ",
+        ...(draftPage() === null ? [] : [el("code", {}, "Ctrl+P"), " Live page  ·  "]),
         el("code", {}, "Ctrl+\\"),
         " Toggle sidebar  ·  Paste a URL on selected words to link them  ·  Paste or drop images to upload them",
       );
 
       const tool = (label: string, face: Child, onClick: () => void): HTMLButtonElement =>
         el("button", { type: "button", class: "md-tool", title: label, "aria-label": label, onClick }, face);
+
+      const formats = (label: string, face: Child, change: Parameters<typeof format>[0]): HTMLButtonElement =>
+        tool(label, face, () => format(change));
 
       const syntaxBtn = el("button", {
         type: "button",
@@ -1860,19 +1803,19 @@ function renderField(
       const formatBar = el(
         "div",
         { class: "md-format-bar", role: "group", "aria-label": "Formatting" },
-        tool("Heading", "H2", lines("## ", "Heading")),
-        tool(`Bold (${mod}B)`, el("strong", {}, "B"), bold),
-        tool(`Italic (${mod}I)`, el("em", {}, "I"), italic),
-        tool("Strikethrough", icon("strike"), wrapIn("~~", "~~", "strikethrough")),
-        tool(`Link (${mod}K)`, icon("link"), link),
+        formats("Heading", "H2", lines("## ", "Heading")),
+        formats(`Bold (${mod}B)`, el("strong", {}, "B"), bold),
+        formats(`Italic (${mod}I)`, el("em", {}, "I"), italic),
+        formats("Strikethrough", icon("strike"), wrapIn("~~", "~~", "strikethrough")),
+        formats(`Link (${mod}K)`, icon("link"), link),
         tool("Image", icon("image"), () => inlineImageInput.click()),
         el("span", { class: "md-tool-sep", "aria-hidden": "true" }),
-        tool("List", icon("list"), lines("- ", "Item")),
-        tool("Checklist", icon("task"), lines("- [ ] ", "Task")),
-        tool("Quote", icon("quote"), lines("> ", "Quote")),
-        tool("Code", icon("code"), wrapIn("`", "`", "code")),
-        tool("Code block", icon("codeBlock"), block("```ts\n", "\n```", "// code")),
-        tool(
+        formats("List", icon("list"), lines("- ", "Item")),
+        formats("Checklist", icon("task"), lines("- [ ] ", "Task")),
+        formats("Quote", icon("quote"), lines("> ", "Quote")),
+        formats("Code", icon("code"), wrapIn("`", "`", "code")),
+        formats("Code block", icon("codeBlock"), block("```ts\n", "\n```", "// code")),
+        formats(
           "Table",
           icon("table"),
           block("| Column 1 | Column 2 |\n| --- | --- |\n| ", " | Value 2 |", "Value 1"),
@@ -1881,90 +1824,47 @@ function renderField(
         inlineImageInput,
       );
 
-      textarea.addEventListener("compositionstart", () => {
-        composing = true;
-      });
-      textarea.addEventListener("compositionend", () => {
-        composing = false;
-      });
-      textarea.addEventListener("keydown", (e) => {
-        // 229 is the Enter that takes what an input method offers; Safari sends it once composing is over.
-        if (e.isComposing || e.keyCode === 229) return;
-        if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          if (textarea.selectionStart !== textarea.selectionEnd) return;
-          const edit = continueLine(textarea.value, textarea.selectionStart);
-          if (edit === null) return;
-          e.preventDefault();
-          typeEdit(textarea, edit);
-          return;
-        }
-        // On a Mac, Ctrl with these letters moves the caret and deletes.
-        if (!(onMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.shiftKey || e.altKey) return;
-        const format = { b: bold, i: italic, k: link }[e.key.toLowerCase()];
-        if (format === undefined) return;
-        e.preventDefault();
-        format();
-      });
-
-      textarea.addEventListener("scroll", () => {
-        if (mode !== "split" || syncRafPending) return;
-        syncRafPending = true;
-        globalThis.requestAnimationFrame(() => {
-          syncRafPending = false;
-          syncPreview();
-        });
-      });
-      const syncPreview = (): void => {
-        preview.scrollTop = computeSyncedScrollTop(
-          textarea.scrollTop,
-          textarea.scrollHeight,
-          textarea.clientHeight,
-          preview.scrollHeight,
-          preview.clientHeight,
-        );
-      };
-
-      textarea.addEventListener("dragover", (e) => {
+      input.dom.addEventListener("dragover", (e) => {
         if (!e.dataTransfer?.types.includes("Files")) return;
         e.preventDefault();
         wrap.classList.add("md-dropping");
       });
-      textarea.addEventListener("dragleave", () => wrap.classList.remove("md-dropping"));
-      textarea.addEventListener("drop", (e) => {
+      input.dom.addEventListener("dragleave", () => wrap.classList.remove("md-dropping"));
+      // Before the input, which would put the content of a file in the text.
+      input.dom.addEventListener("drop", (e) => {
         wrap.classList.remove("md-dropping");
         const images = [...e.dataTransfer?.files ?? []].filter((file) => file.type.startsWith("image/"));
         if (images.length === 0) return;
         e.preventDefault();
-        textarea.focus({ preventScroll: true });
+        e.stopPropagation();
+        const at = input.posAtCoords({ x: e.clientX, y: e.clientY });
+        if (at !== null) input.dispatch({ selection: { anchor: at } });
+        input.focus();
         void uploadInlineImages(images);
-      });
-      textarea.addEventListener("paste", (e) => {
+      }, { capture: true });
+      input.dom.addEventListener("paste", (e) => {
         const data = e.clipboardData;
         if (data === null) return;
-        const { selectionStart: from, selectionEnd: to } = textarea;
-        const linked = linkFromPaste(textarea.value.slice(from, to), data.getData("text/plain"));
+        if (!(e.target instanceof Node && input.contentDOM.contains(e.target))) return; // it is for the search
+        const { from, to } = input.state.selection.main;
+        const linked = linkFromPaste(input.state.sliceDoc(from, to), data.getData("text/plain"));
         if (linked !== null) {
           e.preventDefault();
-          typeEdit(textarea, insertText(from, to, linked));
+          e.stopPropagation();
+          typeEdit(input, insertText(from, to, linked));
           return;
         }
         for (const item of data.items) {
           const file = item.type.startsWith("image/") ? item.getAsFile() : null;
           if (file === null) continue;
           e.preventDefault();
+          e.stopPropagation();
           void uploadInlineImages([file]);
           break;
         }
-      });
+      }, { capture: true });
 
-      const wrap = el("div", { class: "md-editor-wrap" }, textarea, preview);
-      const modeBtn = (label: string, to: MdMode, title: string): HTMLButtonElement =>
-        el("button", { type: "button", class: "md-mode", title, onClick: () => setMode(to) }, label);
-      const modeBtns: Readonly<Record<MdMode, HTMLButtonElement>> = {
-        edit: modeBtn("Edit", "edit", "Write"),
-        split: modeBtn("Split", "split", "Write beside the preview (Ctrl+P)"),
-        preview: modeBtn("Preview", "preview", "Read it as an article"),
-      };
+      const wrap = el("div", { class: "md-editor-wrap" }, input.dom);
       const head = el(
         "div",
         { class: "md-head" },
@@ -1976,7 +1876,6 @@ function renderField(
             "div",
             { class: "md-views" },
             outlineBtn,
-            el("div", { class: "md-modes", role: "group", "aria-label": "View" }, ...Object.values(modeBtns)),
           ),
         ),
         outlinePanel,
@@ -1984,49 +1883,8 @@ function renderField(
         uploadNote,
       );
 
-      /** How far one has read, from 0 to 1, by what is at the top. */
-      const place = (): number => {
-        const shown = mode === "preview" ? preview : textarea;
-        if (mode === "split") return shown.scrollTop / Math.max(1, shown.scrollHeight);
-        const { top, height } = shown.getBoundingClientRect();
-        return Math.max(0, Math.min(1, (barBottom() - top) / Math.max(1, height)));
-      };
-      const goTo = (at: number): void => {
-        if (mode === "split") {
-          textarea.scrollTop = at * textarea.scrollHeight;
-          if (document.activeElement === textarea) {
-            const caret = lineTop(textarea, textarea.selectionStart) - textarea.scrollTop;
-            if (caret < 0 || caret > textarea.clientHeight * 0.9) textarea.scrollTop += caret - textarea.clientHeight / 2;
-          }
-          syncPreview();
-          if (at > 0) globalThis.scrollBy({ top: wrap.getBoundingClientRect().top - barBottom() });
-          return;
-        }
-        if (at === 0) return;
-        const { top, height } = (mode === "preview" ? preview : textarea).getBoundingClientRect();
-        globalThis.scrollBy({ top: top + at * height - barBottom() });
-      };
-
-      const setMode = (nextMode: MdMode): void => {
-        const at = textarea.isConnected ? place() : 0;
-        mode = nextMode;
-        textarea.hidden = mode === "preview";
-        preview.hidden = mode === "edit";
-        formatBar.hidden = mode === "preview";
-        cheatsheet.hidden = mode === "preview" || syntaxBtn.getAttribute("aria-expanded") !== "true";
-        wrap.classList.toggle("md-split", mode === "split");
-        if (mode !== "edit") preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
-        for (const [of, button] of Object.entries(modeBtns)) button.setAttribute("aria-pressed", String(of === mode));
-        fitHeight();
-        if (textarea.isConnected) goTo(at);
-      };
-      if (state.toggleMarkdownPreview === null) {
-        state.toggleMarkdownPreview = () => {
-          setMode(mode === "split" ? "edit" : "split");
-        };
-      }
+      state.markdownInputs.push(input);
       updateOutline(toStringValue(value));
-      setMode("edit");
 
       return el(
         "div",
@@ -2707,10 +2565,8 @@ els.deleteEntryBtn.addEventListener("click", () => {
   els.moreMenu.open = false;
   void deleteCurrentEntry();
 });
-els.liveToggleBtn.addEventListener("click", () => {
-  liveOn = !liveOn;
-  updateBadgesAndActions();
-});
+els.editViewBtn.addEventListener("click", () => setLive(false));
+els.liveViewBtn.addEventListener("click", () => setLive(true));
 els.previewDraftBtn.addEventListener("click", () => {
   void previewDraft();
 });
@@ -2781,9 +2637,9 @@ globalThis.addEventListener("keydown", (e) => {
     setSidebarCollapsed(!state.sidebarCollapsed);
     return;
   }
-  if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && state.toggleMarkdownPreview !== null) {
+  if (mod && !e.shiftKey && e.key.toLowerCase() === "p" && draftPage() !== null) {
     e.preventDefault();
-    state.toggleMarkdownPreview();
+    setLive(!liveOn);
   }
 });
 
