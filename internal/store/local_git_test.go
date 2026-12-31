@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -634,23 +635,33 @@ func TestLocalGitStore_SaveEntry_CommitFailure(t *testing.T) {
 	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
 }
 
-func TestLocalGitStore_SaveEntry_DuringMerge(t *testing.T) {
+// What the merge has staged of the entry must be there when it is finished.
+func TestLocalGitStore_DuringMerge(t *testing.T) {
 	t.Parallel()
+	ctx := testContext(t)
 	dir := testGitRepo(t)
-	writeTestFile(t, dir, "README.md", "seed")
+	seedCompanyEntry(t, dir)
 	commitAll(t, dir)
 	runGit(t, dir, "switch", "-c", "side")
-	writeTestFile(t, dir, "side.txt", "side")
+	writeTestFile(t, dir, companyJA, "---\ntitle: Theirs\n---\n")
 	commitAll(t, dir)
 	runGit(t, dir, "switch", "main")
 	runGit(t, dir, "merge", "--no-ff", "--no-commit", "side")
-	s := testStore(t, Options{RootDir: dir, AutoCommit: true})
+	sch := testSchema()
+	sch.Collections[0].Delete = true
+	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
+	opened, err := s.GetEntry(ctx, "company", "index")
+	require.NoError(t, err)
 
-	_, err := s.SaveEntry(testContext(t), "posts", "new", post("New"), nil, true)
+	_, saveErr := s.SaveEntry(ctx, "company", "index", map[string]map[string]any{"ja": {"title": "Mine"}}, opened.Versions, false)
+	_, deleteErr := s.DeleteEntry(ctx, "company", "index")
+	_, mediaErr := s.SaveMedia(ctx, "a.png", []byte("x"))
 
-	require.ErrorIs(t, err, ErrNotAllowed)
-	assert.ErrorContains(t, err, "finish the merge")
-	assert.Equal(t, "A  side.txt", runGit(t, dir, "status", "--porcelain"), "the merge is as it was")
+	for _, err := range []error{saveErr, deleteErr, mediaErr} {
+		require.ErrorIs(t, err, ErrNotAllowed)
+		assert.ErrorContains(t, err, "finish the merge")
+	}
+	assert.Equal(t, "M  "+companyJA, runGit(t, dir, "status", "--porcelain"), "the merge is as it was")
 }
 
 // Whoever asked may close the page while Git works.
@@ -659,28 +670,40 @@ func TestLocalGitStore_DeleteEntry_LeftDuringCommit(t *testing.T) {
 	dir := testGitRepo(t)
 	seedCompanyEntry(t, dir)
 	commitAll(t, dir)
+	remote := t.TempDir()
+	runGit(t, remote, "init", "--bare", "-b", "main")
+	runGit(t, dir, "remote", "add", "origin", remote)
 	hook := refuseCommits(t, dir)
-	started := filepath.Join(filepath.Dir(hook), "started")
-	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\ntouch '"+filepath.ToSlash(started)+"'\nsleep 1\n"), 0o755))
+	started, left := hook+"-started", hook+"-left"
+	require.NoError(t, os.WriteFile(hook, []byte(fmt.Sprintf("#!/bin/sh\ntouch '%s'\nuntil [ -e '%s' ]; do sleep 0.1; done\n",
+		filepath.ToSlash(started), filepath.ToSlash(left))), 0o755))
 	sch := testSchema()
 	sch.Collections[0].Delete = true
-	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true})
+	s := testStore(t, Options{RootDir: dir, Schema: sch, AutoCommit: true, AutoPush: true})
 	ctx, leave := context.WithCancel(testContext(t))
 	defer leave()
+	type result struct {
+		res *SaveResult
+		err error
+	}
+	deleted := make(chan result, 1)
+
 	go func() {
-		for ctx.Err() == nil {
-			if _, err := os.Stat(started); err == nil {
-				leave()
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		res, err := s.DeleteEntry(ctx, "company", "index")
+		deleted <- result{res, err}
 	}()
+	begun := assert.Eventually(t, func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond, "the hook is not run")
+	leave()
+	require.NoError(t, os.WriteFile(left, nil, 0o600)) // lets the hook end, whatever came before
+	got := <-deleted
 
-	res, err := s.DeleteEntry(ctx, "company", "index")
-
-	require.NoError(t, err)
-	require.Error(t, ctx.Err(), "left before the end")
-	assert.NotEmpty(t, res.Commit)
+	require.True(t, begun)
+	require.NoError(t, got.err)
+	assert.NotEmpty(t, got.res.Commit)
+	assert.True(t, got.res.Pushed, got.res.PushError)
 	assert.NoFileExists(t, filepath.Join(dir, companyJA))
 	assert.Empty(t, runGit(t, dir, "status", "--porcelain"))
 }

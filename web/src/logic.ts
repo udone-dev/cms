@@ -358,6 +358,15 @@ export function buildEntryPublicUrl(
 }
 
 /**
+ * The language to draw the characters of a locale in, on a page in `page`: 直 is
+ * not the same in Japanese and Chinese. Others may quote Japanese, so they are
+ * drawn as the page is.
+ */
+export function drawnAs(locale: string, page: string): string {
+  return /^(zh|ko)(?![a-z])/i.test(locale) ? locale.replaceAll("_", "-") : page;
+}
+
+/**
  * The language to open an entry in, of `locales` with the main one first: the
  * one that was chosen, unless the entry has neither it nor the main one.
  */

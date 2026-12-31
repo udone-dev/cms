@@ -29,6 +29,7 @@ import {
   shareDuplicateFields,
   swapCompareLocales,
   switchActiveLocale,
+  drawnAs,
   openingLocale,
   withDrafts,
   switchCompareLocale,
@@ -241,6 +242,7 @@ function edited(): void {
   // What is shared from an outdated draft is outdated too.
   const old = outdated(activeLocale);
   for (const loc of changed) if (!(loc in before)) from[loc] = old ? "" : version(loc);
+  unkept = false; // all that is on the screen is kept now, or keep says that it is not
   keep(Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])), from);
   if (changed.join() !== Object.keys(before).join()) {
     updateBadgesAndActions();
@@ -260,7 +262,6 @@ function keep(locales: Locales, from: Readonly<Record<string, string>>): void {
   if (state.collection === null || state.slug === null) return;
   try {
     drafts.set(state.collection.name, state.slug, locales, from);
-    unkept = false;
   } catch (err) {
     unkept = true;
     showStatus(`This browser could not keep what you wrote: ${errorMessage(err)}`, "err");
@@ -692,6 +693,7 @@ async function selectCollection(name: string): Promise<void> {
   const firstEntry = listedEntries()[0];
   state.slug = null;
   state.data = {};
+  unkept = false;
   els.entryTitle.textContent = col.label || col.name;
   els.entryTitle.lang = els.topbarTitle.lang = configLanguage;
   els.entryBadge.hidden = true;
@@ -745,7 +747,7 @@ function renderEntries(): void {
         el(
           "div",
           { class: "entry-item-text" },
-          el("span", { lang: languageOf(entry.locales?.[0] ?? "") }, entry.summary || entry.slug),
+          el("span", { lang: drawnAs(entry.locales?.[0] ?? "", configLanguage) }, entry.summary || entry.slug),
           note === "" ? null : el("span", { class: "entry-item-date" }, note),
         ),
         entry.hasDraft ? el("span", { class: "badge draft" }, "Draft") : null,
@@ -764,20 +766,12 @@ function noteOf({ date = "", locales = [] }: EntrySummary): string {
 /** The language of labels and hints, which are the same whatever is edited. */
 const configLanguage = document.documentElement.lang;
 
-/**
- * The language to draw the characters of a locale in: 直 is not the same in
- * Japanese and Chinese. Others may quote Japanese, so they are drawn as the page is.
- */
-function languageOf(locale: string): string {
-  return /^(zh|ko)(?![a-z])/i.test(locale) ? locale.replaceAll("_", "-") : configLanguage;
-}
-
 /** The language to edit in, which an entry that does not have it may open without. */
 let chosenLocale = "default";
 
-/** Edits, and compares, in the languages that were chosen. */
+/** Edits, and compares, in these languages. To choose what to compare with is not to choose what to edit in. */
 function chooseLocales({ activeLocale, compareLocale }: Pick<typeof state, "activeLocale" | "compareLocale">): void {
-  chosenLocale = activeLocale;
+  if (activeLocale !== state.activeLocale) chosenLocale = activeLocale;
   state.activeLocale = activeLocale;
   state.compareLocale = compareLocale;
   renderEditor();
@@ -1027,7 +1021,7 @@ function renderReferenceFieldCard(
       : toStringValue(val);
     body = el("p", { class: text === "" ? "ref-value muted" : "ref-value" }, text || "—");
   }
-  body.lang = languageOf(refLoc);
+  body.lang = drawnAs(refLoc, configLanguage);
 
   return el("div", { class: "compare-ref-card" }, head, body);
 }
@@ -1214,7 +1208,7 @@ function renderEditor(): void {
   const col = state.collection;
   if (col === null) return;
   const doc = ensureLocaleDoc(state.activeLocale);
-  for (const shown of [els.form, els.entryTitle, els.topbarTitle]) shown.lang = languageOf(state.activeLocale);
+  for (const shown of [els.form, els.entryTitle, els.topbarTitle]) shown.lang = drawnAs(state.activeLocale, configLanguage);
 
   const heading = toStringValue(doc.title) || state.slug || col.name;
   els.entryTitle.textContent = heading;
@@ -2280,8 +2274,9 @@ async function publishCurrent(): Promise<void> {
     failure = "Published, but the editor is not up to date; load it again";
     // What was written since it was sent stays a draft.
     const written = drafts.get(collection.name, slug);
+    const older = unkept && state.collection === collection && state.slug === slug; // than what was sent
     const same = JSON.stringify(written[locale]) === JSON.stringify(payloadLocales[locale]);
-    drafts.set(collection.name, slug, same ? without(written, locale) : written, {
+    drafts.set(collection.name, slug, older || same ? without(written, locale) : written, {
       ...drafts.from(collection.name, slug),
       ...res.versions,
     });
@@ -2292,6 +2287,7 @@ async function publishCurrent(): Promise<void> {
     state.isNew = false;
     state.published = { ...state.published, ...payloadLocales };
     state.versions = { ...state.versions, ...res.versions };
+    if (unkept) edited(); // keeps what is still not published, if there is room now
     updateBadgesAndActions();
     renderLocaleTabs();
     renderEntryMeta(collection, slug);

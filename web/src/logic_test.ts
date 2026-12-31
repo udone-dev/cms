@@ -10,6 +10,7 @@ import {
   buildEntryFilePath,
   buildEntryPublicUrl,
   entryFile,
+  drawnAs,
   openingLocale,
   withDrafts,
   bytesToBase64url,
@@ -657,6 +658,21 @@ test("entryFile writes an entry as a Markdown file", () => {
     entryFile(doc),
     '---\ntitle: "A \\"quoted\\": title"\ndate: "2026-12-26"\nauthors: ["ann"]\n---\n\nText\n',
   );
+});
+
+test("drawnAs leaves the page's language only for Chinese and Korean", () => {
+  const cases = [
+    { locale: "zh", expected: "zh" },
+    { locale: "zh-Hant", expected: "zh-Hant" },
+    { locale: "zh_CN", expected: "zh-CN" },
+    { locale: "ko", expected: "ko" },
+    { locale: "kok", expected: "ja" }, // Konkani
+    { locale: "en", expected: "ja" },
+    { locale: "jp", expected: "ja" }, // a folder's name, not a language
+    { locale: "default", expected: "ja" },
+    { locale: "", expected: "ja" },
+  ];
+  for (const { locale, expected } of cases) assertEquals(drawnAs(locale, "ja"), expected, locale);
 });
 
 test("openingLocale keeps the language that was chosen, unless the entry has neither it nor the main one", () => {
