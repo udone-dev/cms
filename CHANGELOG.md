@@ -8,6 +8,7 @@
 - Fixed: while the list of another collection loaded, Publish put the open entry into that collection.
 - Fixed: an upload named only in letters a URL does not have, as `写真.png`, lost its extension.
 - An entry or a collection that cannot be opened says why, and so does an upload whose entry was left meanwhile.
+- Fixed: `udonecms types` wrote TypeScript that does not compile for a collection named as `2026-news` or `news & blog`, and a wrong type for an option with certain characters, as some flag emoji.
 
 ## [v0.4.0] - 2026-12-27
 
