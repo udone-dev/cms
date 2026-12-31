@@ -5,7 +5,7 @@ A lightweight, standalone Go single-binary CMS designed for static sites and the
 - Reads a Sveltia / Decap `config.yml` compatibility subset into an internal normalized `Schema IR`.
 - Stores content as Markdown + YAML front matter files (`LocalGitStore`) with automatic local Git commits and optional remote `git push`.
 - Embeds pure-Go SQLite (`modernc.org/sqlite`, zero CGO) for **email magic-link + Passkey (WebAuthn) authentication**, when you turn it on.
-- Keeps **drafts in the browser** as you type, and nowhere else until you publish.
+- Keeps **drafts in the browser** as you type, and nowhere else until you publish or share them.
 - In a site built with [Udone](https://udone.dev), shows the entry **on the site's own page as you type**, beside the editor, with nothing to add to the site.
 - Runs any configured build command on publish/draft-preview (e.g. `udone build`).
 - Embeds an admin UI built with [Udone](https://udone.dev) (browser-native CommonMark/GFM preview via `marked` + `DOMPurify`) directly in the Go binary — no Deno, Node.js, external database, or Docker required.
@@ -56,6 +56,8 @@ Open `http://127.0.0.1:4199/` to edit content, `/draft-preview/` for isolated dr
 ## Drafts
 
 What you write is kept in this browser at each keystroke, new entries too: go to another entry, close the tab, and it is there when you come back. "Discard draft", under `···`, goes back to what is published. A draft is in one browser alone: it is not on your other computers, and goes with the browser's data for this address.
+
+[In the browser alone](#in-the-browser-alone), "Share draft", also under `···`, puts it where everyone who writes to the site can go on with it. It is then marked "Shared" in the list, and opens as it was shared last. Your later edits are yours until "Share changes"; if someone shared theirs meanwhile, you choose which to keep. Publishing or discarding it ends the sharing, language by language.
 
 ## The live page
 
@@ -124,9 +126,11 @@ Entries store the IDs, as `authors: [hanako, taro]` would, and the site decides 
 
 ## In the browser alone
 
-`udonecms serve` runs on the computer of whoever writes. The same editor can also be a page that people sign in to, with nothing to install and no GitHub account of theirs: a Cloudflare Worker, in [`web/src/worker`](./web/src/worker), reads the site's content from GitHub and commits what is published. It has no database: drafts stay in each browser, and [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) signs people in.
+`udonecms serve` runs on the computer of whoever writes. The same editor can also be a page that people sign in to, with nothing to install and no GitHub account of theirs: a Cloudflare Worker, in [`web/src/worker`](./web/src/worker), reads the site's content from GitHub and commits what is published. It has no database: drafts stay in each browser until they are shared, and [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/) signs people in.
 
 It publishes by a commit to the branch, so the site needs a host or a workflow that builds it from there. It runs no `build` of `config.yml`. A commit names whoever published as its co-author, by the email address they signed in with: in a public repository, anyone can read it. An upload is a commit too, whose headline ends in `[skip ci]`: the site needs the file only once an entry with it is published.
+
+A shared draft is a branch, named after its entry: `cms/news/hello`. It is the site with that draft, in one commit that names who shared it. **In a public repository anyone can read it**, and its author's email address, before it is published; the branch goes when the sharing ends, but GitHub may still show the commit to those who have its ID. A host that builds every branch builds these too: use that as a preview, or leave out `cms/**`.
 
 To set it up, change the address in [`cloudflare/app.jsonc`](./cloudflare/app.jsonc), and:
 

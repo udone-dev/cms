@@ -48,6 +48,7 @@ import type {
   PreviewResponse,
   SaveResult,
   Schema,
+  SharedDraft,
   SiteState,
   StatusKind,
   UserInfo,
@@ -71,8 +72,11 @@ interface AppState {
   published: Locales;
   /** Which version of each of its files that is. */
   versions: Readonly<Record<string, string>>;
+  sharedDrafts: boolean;
+  /** The draft of the open entry that is shared, as it was looked up last. */
+  shared: SharedDraft | null;
   compareLocale: string | null;
-  /** Those on the site; the list has the new ones too. */
+  /** Those on the site or shared; the list has the new ones too. */
   entries: readonly EntrySummary[];
   searchQuery: string;
   draftsOnly: boolean;
@@ -96,6 +100,8 @@ const state: AppState = {
   activeLocale: "default",
   published: {},
   versions: {},
+  sharedDrafts: false,
+  shared: null,
   compareLocale: null,
   entries: [],
   searchQuery: "",
@@ -157,6 +163,12 @@ const els = {
   moreMenu: requireElement<HTMLDetailsElement>("more-menu"),
   deleteEntryBtn: requireElement<HTMLButtonElement>("delete-entry-btn"),
   discardDraftBtn: requireElement<HTMLButtonElement>("discard-draft-btn"),
+  shareDraftBtn: requireElement<HTMLButtonElement>("share-draft-btn"),
+  endSharingBtn: requireElement<HTMLButtonElement>("end-sharing-btn"),
+  sharedNotice: requireElement<HTMLDivElement>("shared-notice"),
+  sharedNoticeText: requireElement<HTMLSpanElement>("shared-notice-text"),
+  takeSharedBtn: requireElement<HTMLButtonElement>("take-shared-btn"),
+  keepOverSharedBtn: requireElement<HTMLButtonElement>("keep-over-shared-btn"),
   siteStatus: requireElement<HTMLParagraphElement>("site-status"),
   newerNotice: requireElement<HTMLDivElement>("newer-notice"),
   takeNewerBtn: requireElement<HTMLButtonElement>("take-newer-btn"),
@@ -235,6 +247,7 @@ function edited(): void {
   // or published, before this one is.
   shareDuplicateFields(collection.fields, state.data, activeLocale);
   const before = draftOfEntry();
+  const beside = besideShared();
   // The others too, if they are written at all: they share fields with this one.
   const written = state.locales.filter((loc) => loc === activeLocale || loc in state.published || loc in before);
   const changed = written.filter((loc) => JSON.stringify(state.data[loc]) !== JSON.stringify(state.published[loc]));
@@ -244,7 +257,7 @@ function edited(): void {
   for (const loc of changed) if (!(loc in before)) from[loc] = old ? "" : version(loc);
   unkept = false; // all that is on the screen is kept now, or keep says that it is not
   keep(Object.fromEntries(changed.map((loc) => [loc, ensureLocaleDoc(loc)])), from);
-  if (changed.join() !== Object.keys(before).join()) {
+  if (changed.join() !== Object.keys(before).join() || besideShared() !== beside) {
     updateBadgesAndActions();
     renderLocaleTabs();
     renderEntries();
@@ -402,6 +415,7 @@ async function init(): Promise<void> {
     const site = openSite(health);
     state.previewEnabled = health.preview;
     drafts = new Drafts(localStorage, site);
+    state.sharedDrafts = health.sharedDrafts === true;
     state.draftPreviewEnabled = health.draftPreview;
     if (health.siteState) {
       siteStatus = new SiteStatus(els.siteStatus, () => api.requestJSON<SiteState | null>(`${siteApi}site`));
@@ -692,6 +706,7 @@ async function selectCollection(name: string): Promise<void> {
   // Closed before another opens: until then it could be taken for one of this collection.
   const firstEntry = listedEntries()[0];
   state.slug = null;
+  state.shared = null;
   state.data = {};
   unkept = false;
   els.entryTitle.textContent = col.label || col.name;
@@ -701,6 +716,7 @@ async function selectCollection(name: string): Promise<void> {
   els.saveBtn.disabled = true;
   els.previewDraftBtn.hidden = true;
   els.newerNotice.hidden = true;
+  els.sharedNotice.hidden = true;
   els.discardDraftBtn.hidden = true;
   els.moreMenu.hidden = true;
   els.i18nControls.hidden = true;
@@ -712,8 +728,16 @@ async function selectCollection(name: string): Promise<void> {
   if (firstEntry !== undefined) await selectEntry(firstEntry.slug);
 }
 
-function fetchEntries(col: Collection): Promise<readonly EntrySummary[]> {
-  return api.requestJSON<readonly EntrySummary[]>(`${siteApi}collections/${encodeURIComponent(col.name)}/entries`);
+async function fetchEntries(col: Collection): Promise<readonly EntrySummary[]> {
+  const entries = await api.requestJSON<readonly EntrySummary[]>(`${siteApi}collections/${encodeURIComponent(col.name)}/entries`);
+  if (state.sharedDrafts) {
+    const shared = new Set(entries.filter((entry) => entry.sharedBy !== undefined).map((entry) => entry.slug));
+    for (const slug of drafts.of(col.name).keys()) {
+      const open = state.collection === col && state.slug === slug; // someone may be typing in it
+      if (!open && !shared.has(slug)) drafts.follow(col.name, slug, null);
+    }
+  }
+  return entries;
 }
 
 async function loadEntries(): Promise<void> {
@@ -750,7 +774,11 @@ function renderEntries(): void {
           el("span", { lang: drawnAs(entry.locales?.[0] ?? "", configLanguage) }, entry.summary || entry.slug),
           note === "" ? null : el("span", { class: "entry-item-date" }, note),
         ),
-        entry.hasDraft ? el("span", { class: "badge draft" }, "Draft") : null,
+        entry.sharedBy !== undefined
+          ? el("span", { class: "badge draft", title: `Shared by ${entry.sharedBy}` }, "Shared")
+          : entry.hasDraft
+          ? el("span", { class: "badge draft" }, "Draft")
+          : null,
       );
     }),
   );
@@ -786,12 +814,30 @@ async function selectEntry(slug: string): Promise<void> {
   clearStatus();
 
   const opening = ++openings;
-  const isNew = !state.entries.some((entry) => entry.slug === slug);
-  const { locales, versions } = isNew ? { locales: {}, versions: {} } : await fetchEntry(col, slug);
+  const { locales, versions, shared = null } = state.entries.some((entry) => entry.slug === slug)
+    ? await fetchEntry(col, slug)
+    : { locales: {}, versions: {} };
   if (opening !== openings || state.collection !== col) return; // another was chosen meanwhile
+  state.shared = shared;
+  followShared(col, slug, locales);
   const held = Object.keys({ ...locales, ...drafts.get(col.name, slug) });
   state.activeLocale = openingLocale(chosenLocale, state.locales, held);
-  openEntry(slug, isNew, locales, versions);
+  openEntry(slug, Object.keys(versions).length === 0, locales, versions);
+}
+
+/** Takes what others shared of an entry into this browser, unless something else is written here. */
+function followShared(col: Collection, slug: string, published: Locales): void {
+  if (!state.sharedDrafts) return;
+  try {
+    drafts.follow(col.name, slug, state.shared);
+    if (state.shared !== null) return;
+    // Someone else may have published the draft that was shared.
+    const own = Object.entries(drafts.get(col.name, slug));
+    const left = own.filter(([locale, fields]) => JSON.stringify(fields) !== JSON.stringify(published[locale]));
+    if (left.length < own.length) drafts.set(col.name, slug, Object.fromEntries(left), drafts.from(col.name, slug));
+  } catch (err) {
+    showStatus(`This browser has no room for the shared draft: ${errorMessage(err)}`, "err");
+  }
 }
 
 function fetchEntry(col: Collection, slug: string): Promise<EntryResponse> {
@@ -807,14 +853,20 @@ async function lookForNewer(): Promise<void> {
   const opening = openings;
   const found = await fetchEntry(collection, slug);
   if (opening !== openings || versions !== state.versions) return; // it was left, or published here
-  if (state.locales.every((loc) => (found.versions[loc] ?? "") === version(loc))) return;
+  const { shared = null } = found;
+  if (shared?.id === state.shared?.id && state.locales.every((loc) => (found.versions[loc] ?? "") === version(loc))) return;
+  const before = JSON.stringify(draftOfEntry());
+  if (shared?.id !== state.shared?.id) opened(loadEntries()); // which tells what is shared
+  state.shared = shared;
+  if (!unkept) followShared(collection, slug, found.locales);
   const written = draftOfEntry();
-  if (!unkept && !(state.activeLocale in written)) {
-    openEntry(slug, false, found.locales, found.versions);
+  const isNew = Object.keys(found.versions).length === 0;
+  if (!unkept && (!(state.activeLocale in written) || JSON.stringify(written) !== before)) {
+    openEntry(slug, isNew, found.locales, found.versions);
     return;
   }
   // The fields stay as they are: someone may be typing in one.
-  state.isNew = false;
+  state.isNew = isNew;
   state.published = structuredClone(found.locales);
   state.versions = found.versions;
   for (const [loc, doc] of Object.entries(found.locales)) {
@@ -858,6 +910,7 @@ function randomSlugSuffix(): string {
 function startNewEntry(): void {
   clearStatus();
   openings++;
+  state.shared = null;
   const doc = newEntryDoc(state.collection?.fields ?? [], state.schema?.authors ?? [], state.me);
   state.activeLocale = chosenLocale = state.locales[0] ?? "default";
   openEntry(
@@ -1032,9 +1085,17 @@ function updateBadgesAndActions(): void {
   els.deleteEntryBtn.hidden = !state.collection?.delete || state.isNew || state.slug === null;
   els.previewDraftBtn.hidden = !state.draftPreviewEnabled || state.isNew;
   renderLive();
-  els.discardDraftBtn.hidden = !activeIsDraft;
-  els.newerNotice.hidden = !outdated(state.activeLocale);
-  els.moreMenu.hidden = els.discardDraftBtn.hidden && els.deleteEntryBtn.hidden;
+  const beside = besideShared();
+  const apart = beside === "apart" && Object.keys(draftOfEntry()).length > 0;
+  els.discardDraftBtn.hidden = !activeIsDraft || apart;
+  els.shareDraftBtn.hidden = !state.sharedDrafts || Object.keys(draftOfEntry()).length === 0 || beside === "same" || apart;
+  els.shareDraftBtn.textContent = beside === "ahead" ? "Share changes" : "Share draft";
+  els.endSharingBtn.hidden = beside === null || beside === "apart";
+  els.sharedNotice.hidden = !apart;
+  els.sharedNoticeText.textContent =
+    `${state.shared?.by ?? ""} shared another draft of this entry. Sharing yours would take the place of theirs.`;
+  els.newerNotice.hidden = apart || !outdated(state.activeLocale);
+  els.moreMenu.hidden = [els.discardDraftBtn, els.shareDraftBtn, els.endSharingBtn, els.deleteEntryBtn].every((item) => item.hidden);
   els.moreMenu.open = false;
   els.saveBtn.textContent = state.locales.length > 1
     ? `Publish ${state.activeLocale.toUpperCase()}`
@@ -1055,6 +1116,113 @@ function updateBadgesAndActions(): void {
       ? "Published"
       : "Untranslated";
   }
+}
+
+/** How the draft here is to the one that is shared; null if none is. */
+function besideShared(): ReturnType<Drafts["beside"]> | null {
+  const { collection, slug, shared } = state;
+  return collection === null || slug === null || shared === null ? null : drafts.beside(collection.name, slug, shared);
+}
+
+/**
+ * Shares these locales of an entry in place of the draft that is shared of it;
+ * {} ends the sharing. Returns what is shared then.
+ */
+function sendShared(
+  col: Collection,
+  slug: string,
+  known: SharedDraft | null,
+  locales: Locales,
+  from: Readonly<Record<string, string>>,
+): Promise<SharedDraft | null> {
+  return api.requestJSON<SharedDraft | null>(
+    `${siteApi}collections/${encodeURIComponent(col.name)}/entries/${encodeURIComponent(slug)}/draft`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ locales, from, shared: known?.id ?? "" }),
+    },
+  );
+}
+
+/** Takes a language out of the shared draft that the one here goes with, as it is published or discarded. */
+async function withdraw(col: Collection, slug: string, shared: SharedDraft, locale: string): Promise<void> {
+  const left = await sendShared(col, slug, shared, without(shared.locales, locale), shared.from);
+  if (left !== null && locale in shared.locales && Object.keys(drafts.get(col.name, slug)).length > 0) {
+    drafts.onto(col.name, slug, left);
+  }
+  if (state.collection === col && state.slug === slug) state.shared = left;
+}
+
+async function shareDraft(): Promise<void> {
+  const { collection, slug, shared } = state;
+  if (collection === null || slug === null) return;
+  clearStatus();
+  if (unkept) {
+    showStatus("Not shared: this browser could not keep the last of what you wrote.", "err");
+    return;
+  }
+  const question = "Share this draft?\n\nEveryone who writes to this site can go on with it. " +
+    "Whoever can read the site's repository can read it too: anyone at all, if the repository is public.";
+  if (shared === null && !confirm(question)) return;
+  els.shareDraftBtn.disabled = true;
+  try {
+    const sent = await sendShared(collection, slug, shared, draftOfEntry(), draftFrom());
+    if (sent !== null) drafts.onto(collection.name, slug, sent);
+    if (state.collection === collection && state.slug === slug) {
+      state.shared = sent;
+      renderEntryMeta(collection, slug); // its ID stays from now on
+      updateBadgesAndActions();
+    }
+    showStatus("Draft shared. It is not on the site until it is published.", "ok");
+    await loadEntries();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) {
+      await loadEntries().then(lookForNewer).catch(() => {
+        // reason: that it was not shared is said in any case.
+      });
+    }
+    showStatus(`Not shared: ${errorMessage(err)}`, "err");
+  } finally {
+    els.shareDraftBtn.disabled = false;
+  }
+}
+
+async function endSharing(): Promise<void> {
+  const { collection, slug, shared } = state;
+  if (collection === null || slug === null || shared === null) return;
+  if (!confirm("Stop sharing this draft? It stays in this browser, and others no longer have it.")) return;
+  clearStatus();
+  try {
+    drafts.onto(collection.name, slug, shared); // also what others wrote of it stays here
+    await sendShared(collection, slug, shared, {}, {});
+    drafts.follow(collection.name, slug, null);
+    if (state.collection === collection && state.slug === slug) {
+      state.shared = null;
+      renderEntryMeta(collection, slug);
+      updateBadgesAndActions();
+    }
+    showStatus("The draft is in this browser alone again.", "ok");
+    await loadEntries();
+  } catch (err) {
+    showStatus(`Still shared: ${errorMessage(err)}`, "err");
+  }
+}
+
+/** Has the shared draft in place of the one that is written here. */
+function takeShared(): void {
+  const { collection, slug } = state;
+  if (collection === null || slug === null) return;
+  keep({}, {});
+  followShared(collection, slug, state.published);
+  openEntry(slug, state.isNew, state.published, state.versions);
+}
+
+function keepOverShared(): void {
+  const { collection, slug, shared } = state;
+  if (collection === null || slug === null || shared === null) return;
+  drafts.onto(collection.name, slug, shared);
+  updateBadgesAndActions();
 }
 
 function copyText(text: string, btn: HTMLButtonElement): void {
@@ -1091,6 +1259,7 @@ function renderEntryMeta(col: Collection, slug: string): void {
       "aria-label": "Entry slug",
       value: slug,
       placeholder: "2026-12-23-a4f9c2",
+      disabled: state.shared !== null, // the shared draft goes by it
       onInput: (e) => {
         const target = e.target as HTMLInputElement;
         updatePreviewMeta(target.value.trim());
@@ -2160,10 +2329,21 @@ function activeLocalePayload(): Record<string, Record<string, unknown>> {
 }
 
 async function discardDraft(): Promise<void> {
-  const { collection, slug, activeLocale } = state;
+  const { collection, slug, activeLocale, shared } = state;
   if (collection === null || slug === null) return;
+  if (shared !== null && activeLocale in shared.locales) {
+    if (!confirm("This draft is shared. Discard it for everyone?")) return;
+    try {
+      await withdraw(collection, slug, shared, activeLocale);
+    } catch (err) {
+      showStatus(`Not discarded: ${errorMessage(err)}`, "err");
+      return;
+    }
+    if (state.collection !== collection || state.slug !== slug) return;
+  }
   const rest = without(draftOfEntry(), activeLocale);
   keep(rest, draftFrom());
+  if (state.shared !== null && Object.keys(rest).length > 0) drafts.onto(collection.name, slug, state.shared);
   if (state.isNew && Object.keys(rest).length === 0) {
     await selectCollection(collection.name);
   } else {
@@ -2172,6 +2352,7 @@ async function discardDraft(): Promise<void> {
     // The other drafts have the fields they share from the one that is discarded.
     if (!state.isNew && Object.keys(rest).length > 0) edited();
   }
+  if (shared !== null) opened(loadEntries()); // which tells what is shared
   showStatus(`Draft discarded (${activeLocale.toUpperCase()}).`, "ok");
 }
 
@@ -2274,12 +2455,22 @@ async function publishCurrent(): Promise<void> {
     failure = "Published, but the editor is not up to date; load it again";
     // What was written since it was sent stays a draft.
     const written = drafts.get(collection.name, slug);
+    const shared = collection === state.collection && slug === state.slug ? state.shared : null;
+    const withdrawn = shared !== null && locale in shared.locales && drafts.beside(collection.name, slug, shared) !== "apart";
     const older = unkept && state.collection === collection && state.slug === slug; // than what was sent
     const same = JSON.stringify(written[locale]) === JSON.stringify(payloadLocales[locale]);
     drafts.set(collection.name, slug, older || same ? without(written, locale) : written, {
       ...drafts.from(collection.name, slug),
       ...res.versions,
     });
+    let notWithdrawn = "";
+    if (withdrawn) {
+      try {
+        await withdraw(collection, slug, shared, locale);
+      } catch (err) {
+        notWithdrawn = `The shared draft is still there: ${errorMessage(err)}`;
+      }
+    }
     if (state.collection !== collection || state.slug !== slug) {
       if (state.collection === collection) await loadEntries();
       return;
@@ -2298,7 +2489,8 @@ async function publishCurrent(): Promise<void> {
     if (res.build?.ran) {
       parts.push(`Build OK (${res.build.durationMs}ms)`);
     }
-    showStatus(parts.join(" · "), "ok");
+    if (notWithdrawn !== "") parts.push(notWithdrawn);
+    showStatus(parts.join(" · "), notWithdrawn === "" ? "ok" : "err");
     await loadEntries();
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) {
@@ -2396,6 +2588,16 @@ els.discardDraftBtn.addEventListener("click", () => {
 els.takeNewerBtn.addEventListener("click", () => {
   void discardDraft();
 });
+els.shareDraftBtn.addEventListener("click", () => {
+  els.moreMenu.open = false;
+  void shareDraft();
+});
+els.endSharingBtn.addEventListener("click", () => {
+  els.moreMenu.open = false;
+  void endSharing();
+});
+els.takeSharedBtn.addEventListener("click", takeShared);
+els.keepOverSharedBtn.addEventListener("click", keepOverShared);
 els.keepMineBtn.addEventListener("click", () => {
   keep(draftOfEntry(), { ...draftFrom(), [state.activeLocale]: version(state.activeLocale) });
   updateBadgesAndActions();

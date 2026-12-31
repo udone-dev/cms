@@ -1,8 +1,9 @@
-import type { Collection, EntryResponse, EntrySummary, SaveResult, Schema } from "../types.ts";
+import type { Collection, EntryResponse, EntrySummary, SaveResult, Schema, SharedDraft } from "../types.ts";
 import { configPath, parseConfig } from "./config.ts";
 import { type Fields, formatDocument, parseDocument } from "./document.ts";
 import { RequestError } from "./errors.ts";
-import type { Change, Repository } from "./github.ts";
+import { isRecord } from "./json.ts";
+import type { Branch, Change, Repository } from "./github.ts";
 
 type Locales = Readonly<Record<string, Fields>>;
 /** By language, which version of a file was read; "" is that there was none. */
@@ -32,13 +33,16 @@ export class Site {
   async list(name: string): Promise<EntrySummary[]> {
     const collection = this.#collection(name);
     const locales = this.#locales(collection);
-    const { files } = await this.#repository.read(locales.map((locale) => this.#folder(collection, locale)));
+    const [{ files }, shared] = await Promise.all([
+      this.#repository.read(locales.map((locale) => this.#folder(collection, locale))),
+      this.#shared(name),
+    ]);
     const slugs = locales.flatMap((locale) => {
       const prefix = `${this.#folder(collection, locale)}/`;
       return [...files.keys()].filter((path) => path.startsWith(prefix) && path.endsWith(".md"))
         .map((path) => path.slice(prefix.length, -".md".length));
     });
-    return [...new Set(slugs)].map((slug) => {
+    const published = [...new Set(slugs)].map((slug) => {
       const present = locales.filter((locale) => files.has(this.#path(collection, locale, slug)));
       const [main = ""] = present; // the main language, or else the first it has
       const file = files.get(this.#path(collection, main, slug));
@@ -48,13 +52,17 @@ export class Site {
         summary: summarize(collection.summary, fields, slug),
         date: typeof fields.date === "string" ? fields.date : "",
         locales: present,
+        ...(shared.has(slug) ? { sharedBy: shared.get(slug)?.by } : {}),
       };
     }).sort((a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug));
+    const added = [...shared].filter(([slug]) => !slugs.includes(slug))
+      .map(([slug, { summary, by, from }]) => ({ slug, summary, locales: Object.keys(from), sharedBy: by }));
+    return [...added, ...published];
   }
 
   async get(name: string, slug: string): Promise<EntryResponse> {
     const paths = this.#paths(this.#collection(name), slug);
-    const { files } = await this.#entry(paths);
+    const [{ files }, shared] = await Promise.all([this.#entry(paths), this.#sharedOf(name, slug)]);
     const locales: Record<string, Fields> = {};
     const versions: Record<string, string> = {};
     for (const [locale, path] of paths) {
@@ -63,8 +71,48 @@ export class Site {
       locales[locale] = parseDocument(file);
       versions[locale] = await versionOf(file);
     }
-    if (files.size === 0) throw new RequestError(404, `there is no entry ${slug}`);
-    return { collection: name, slug, locales, versions };
+    if (shared === undefined) {
+      if (files.size === 0) throw new RequestError(404, `there is no entry ${slug}`);
+      return { collection: name, slug, locales, versions };
+    }
+    const { head: id, by, from } = shared;
+    const draft = await this.#entry(new Map([...paths].filter(([locale]) => locale in from)), id);
+    const written = [...paths].flatMap(([locale, path]) => {
+      const file = draft.files.get(path);
+      return file === undefined ? [] : [[locale, parseDocument(file)]];
+    });
+    return { collection: name, slug, locales, versions, shared: { id, by, locales: Object.fromEntries(written), from } };
+  }
+
+  /**
+   * Shares a draft of an entry, whether or not it could be published, in place
+   * of the one whose ID is `known`; "" is that none is known. {} ends it.
+   */
+  async share(name: string, slug: string, locales: Locales, from: Versions, known: string): Promise<SharedDraft | null> {
+    const collection = this.#collection(name);
+    const paths = this.#paths(collection, slug);
+    const shared = await this.#sharedOf(name, slug);
+    if ((shared?.head ?? "") !== known) throw new RequestError(409, "someone else shared or ended a draft of this entry meanwhile");
+    const branch = `${shelf(name)}${slug}`;
+    if (Object.keys(locales).length === 0) {
+      if (shared) await this.#repository.drop(branch, shared.head);
+      return null;
+    }
+    const files = new Map<string, string>();
+    const begun: Record<string, string> = {};
+    for (const [locale, fields] of Object.entries(locales)) {
+      const path = paths.get(locale);
+      if (path === undefined) throw new RequestError(400, `${name} has no language ${locale}`);
+      files.set(path, formatDocument(fields, collection.fields));
+      begun[locale] = from[locale] ?? "";
+    }
+    const [first = {}] = Object.values(locales);
+    const title = typeof first.title === "string" ? first.title : "";
+    const id = await this.#repository.propose(branch, shared?.head ?? null, {
+      headline: `cms(${name}): draft of ${slug}`,
+      body: noteOf({ summary: title.replace(/\s+/g, " ").trim() || slug, from: begun, by: this.#writer }),
+    }, files);
+    return { id, by: this.#writer, locales, from: begun };
   }
 
   /** Writes over no version other than those in `from`; for a language not in it, over none. */
@@ -97,7 +145,27 @@ export class Site {
     if (!collection.delete) throw new RequestError(403, `entries of ${name} are not deleted here`);
     const { head, files } = await this.#repository.read([...this.#paths(collection, slug).values()]);
     if (files.size === 0) throw new RequestError(404, `there is no entry ${slug}`);
-    return this.#commit(head, `cms(${name}): delete ${slug}`, [...files.keys()].map((path) => ({ path, content: null })));
+    const deleted = await this.#commit(head, `cms(${name}): delete ${slug}`, [...files.keys()].map((path) => ({ path, content: null })));
+    try {
+      const shared = await this.#sharedOf(name, slug);
+      if (shared) await this.#repository.drop(`${shelf(name)}${slug}`, shared.head);
+    } catch (err) {
+      console.error(err); // the entry is deleted all the same, and its draft is in the list
+    }
+    return deleted;
+  }
+
+  /** The shared drafts of a collection, by slug. */
+  async #shared(name: string): Promise<ReadonlyMap<string, Branch & Note>> {
+    const branches = await this.#repository.branches(shelf(name));
+    return new Map(branches.flatMap((branch) => {
+      const note = readNote(branch.body);
+      return note === null ? [] : [[branch.name, { ...branch, ...note }]];
+    }));
+  }
+
+  async #sharedOf(name: string, slug: string): Promise<(Branch & Note) | undefined> {
+    return (await this.#shared(name)).get(slug);
   }
 
   /** Adds an upload and returns where the site will have it. */
@@ -135,8 +203,11 @@ export class Site {
   }
 
   /** The files of an entry. One that came in part would lose the rest when written back. */
-  async #entry(paths: ReadonlyMap<string, string>): Promise<{ readonly head: string; readonly files: ReadonlyMap<string, string> }> {
-    const { head, files } = await this.#repository.read([...paths.values()]);
+  async #entry(
+    paths: ReadonlyMap<string, string>,
+    commit?: string,
+  ): Promise<{ readonly head: string; readonly files: ReadonlyMap<string, string> }> {
+    const { head, files } = await this.#repository.read([...paths.values()], commit);
     const whole = new Map<string, string>();
     for (const [path, file] of files) {
       if (file === null) throw new RequestError(413, `${path} is too long to edit here`);
@@ -176,6 +247,41 @@ export class Site {
     if (this.schema.mediaFolder === undefined) throw new RequestError(403, "the site has no media_folder");
     return join(this.schema.mediaFolder, name);
   }
+}
+
+/** What the commit of a shared draft says of it. */
+interface Note {
+  readonly summary: string;
+  readonly from: Versions;
+  readonly by: string;
+}
+
+function noteOf({ summary, from, by }: Note): string {
+  return `${summary}\n\nDraft-from: ${JSON.stringify(from)}\nCo-authored-by: ${by} <${by}>`;
+}
+
+/** Null if the commit is of something else. */
+function readNote(body: string): Note | null {
+  const [, summary = "", from = "", by = ""] = /^(.+)\n\nDraft-from: (\{.*\})\nCo-authored-by: (\S+) </.exec(body) ?? [];
+  if (from === "") return null;
+  let versions: unknown;
+  try {
+    versions = JSON.parse(from);
+  } catch {
+    return null; // reason: a branch that is not of this app must not keep the others from the list
+  }
+  if (!isRecord(versions)) return null;
+  return { summary, by, from: Object.fromEntries(Object.entries(versions).map(([locale, version]) => [locale, String(version)])) };
+}
+
+/**
+ * The folder of branches with the shared drafts of a collection. A branch goes
+ * by its entry, so that an entry has one draft at most and Git tells which.
+ */
+function shelf(collection: string): string {
+  // Of a name that Git may not take, by its bytes: a config may call a collection anything.
+  const safe = encodeURIComponent(collection).replace(/[.~*!'()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+  return `cms/${safe}/`;
 }
 
 function versionOf(file: string): Promise<string> {
