@@ -19,7 +19,6 @@ import {
   generateDefaultSlug,
   getCollectionLocales,
   getLocaleStatus,
-  insertAtCursor,
   isRecord,
   newEntryDoc,
   normalizeDateInput,
@@ -33,8 +32,16 @@ import {
   openingLocale,
   withDrafts,
   switchCompareLocale,
-  wrapSelection,
 } from "./logic.ts";
+import {
+  continueLine,
+  insertText,
+  linkFromPaste,
+  prefixLines,
+  type TextEdit,
+  wrapBlock,
+  wrapSelection,
+} from "./markdown_edit.ts";
 import { SiteStatus } from "./site_state.ts";
 import type {
   AuthMeResponse,
@@ -155,6 +162,7 @@ const els = {
   workspace: requireElement<HTMLElement>("workspace"),
   sidebarCollapseBtn: requireElement<HTMLButtonElement>("sidebar-collapse-btn"),
   sidebarExpandBtn: requireElement<HTMLButtonElement>("sidebar-expand-btn"),
+  topbar: requireElement<HTMLElement>("topbar"),
   topbarTitle: requireElement<HTMLElement>("topbar-title"),
   i18nControls: requireElement<HTMLElement>("i18n-controls"),
   localeSelect: requireElement<HTMLSelectElement>("locale-select"),
@@ -369,6 +377,62 @@ function autoResize(ta: HTMLTextAreaElement): void {
   ta.style.height = "auto";
   ta.style.height = `${Math.max(112, ta.scrollHeight)}px`;
 }
+
+/** Makes a change as if it was typed, so that the browser can undo it and the field hears of it. */
+function typeEdit(ta: HTMLTextAreaElement, edit: TextEdit): void {
+  if (document.activeElement !== ta) ta.focus({ preventScroll: true });
+  ta.setSelectionRange(edit.from, edit.to);
+  // Deprecated, but nothing else keeps the browser's undo.
+  const done = edit.insert === ""
+    ? edit.from === edit.to || document.execCommand("delete")
+    : document.execCommand("insertText", false, edit.insert);
+  if (!done) {
+    ta.setRangeText(edit.insert, edit.from, edit.to, "end");
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  ta.setSelectionRange(edit.selectFrom, edit.selectTo);
+}
+
+/** How far down in a text area the line of `offset` is: a copy of the text up to there is measured. */
+function lineTop(ta: HTMLTextAreaElement, offset: number): number {
+  const style = getComputedStyle(ta);
+  const copy = el("div", { class: "md-measure" }, ta.value.slice(0, offset));
+  copy.style.font = style.font;
+  copy.style.lineHeight = style.lineHeight;
+  copy.style.width = `${ta.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)}px`;
+  const mark = el("span", {}, "x");
+  copy.append(mark);
+  document.body.append(copy);
+  const top = mark.offsetTop + parseFloat(style.paddingTop);
+  copy.remove();
+  return top;
+}
+
+/** The pictures of the Markdown toolbar, as paths in a square of 16. */
+const icons = {
+  strike: "M2.5 8h11M11 4.5C10.5 3.4 9.4 3 8 3 6.3 3 5 3.8 5 5.2M5 11c.4 1.3 1.5 2 3.1 2 1.8 0 3-.9 3-2.3 0-.3 0-.5-.1-.7",
+  code: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5",
+  codeBlock: "M2 3h12v10H2zM6.5 6 4.5 8l2 2M9.5 6l2 2-2 2",
+  quote: "M3 3v10M6.5 4.5H13M6.5 8H13M6.5 11.5H11",
+  link: "M6.8 9.2a2.5 2.5 0 0 0 3.6 0l2.3-2.3a2.55 2.55 0 0 0-3.6-3.6l-.9.9M9.2 6.8a2.5 2.5 0 0 0-3.6 0L3.3 9.1a2.55 2.55 0 0 0 3.6 3.6l.9-.9",
+  list: "M6 4h8M6 8h8M6 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01",
+  task: "M2 3h10v10H2zM4.8 8l1.8 1.8L14 3.5",
+  table: "M2 3h12v10H2zM2 6.5h12M2 9.8h12M7 3v10",
+  image: "M2 3h12v10H2zM2 11l3.5-3.5 3 3 2-2L14 12M10.5 6h.01",
+} as const;
+
+function icon(name: keyof typeof icons): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("class", "md-icon");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", icons[name]);
+  svg.append(path);
+  return svg;
+}
+
+const onMac = /^(Mac|iP)/.test(navigator.platform);
 
 function toStringValue(value: unknown): string {
   if (typeof value === "string") return value;
@@ -1559,9 +1623,10 @@ function renderField(
     case "markdown": {
       type MdMode = "edit" | "split" | "preview";
       let mode: MdMode = "edit";
-      let outlineOpen = false;
-      let cheatsheetOpen = false;
       let syncRafPending = false;
+      let composing = false;
+      const name = field.label || field.name;
+      const mod = onMac ? "⌘" : "Ctrl+";
 
       const formatStats = (text: string): string => {
         const chars = countChars(text);
@@ -1579,7 +1644,8 @@ function renderField(
       });
       const outlineBtn = el("button", {
         type: "button",
-        class: "btn-ghost",
+        class: "md-tool",
+        "aria-expanded": "false",
         hidden: true,
       }, "Outline");
 
@@ -1587,11 +1653,13 @@ function renderField(
         "textarea",
         {
           class: "md-area",
+          "aria-label": name,
           onInput: (e) => {
             const target = e.target as HTMLTextAreaElement;
             container[field.name] = target.value;
             counter.textContent = formatStats(target.value);
             edited();
+            fitHeight();
             updateOutline(target.value);
             if (mode !== "edit") {
               preview.innerHTML = renderMarkdownPreview(target.value);
@@ -1601,12 +1669,42 @@ function renderField(
         toStringValue(value),
       );
 
+      // Where the browser does not grow a text area with its text by itself.
+      const fitHeight = (): void => {
+        if (CSS.supports("field-sizing", "content")) return;
+        const { scrollX, scrollY } = globalThis;
+        textarea.style.height = "";
+        if (mode !== "edit") return;
+        textarea.style.height = `${textarea.scrollHeight}px`;
+        globalThis.scrollTo(scrollX, scrollY); // it may have been cut short meanwhile
+      };
+      if (!CSS.supports("field-sizing", "content")) {
+        let width = 0;
+        new ResizeObserver(() => {
+          if (textarea.clientWidth === width) return;
+          width = textarea.clientWidth;
+          fitHeight();
+        }).observe(textarea);
+      }
+
+      // Where the text begins once one has scrolled and the bars stick to the top.
+      const barBottom = (): number => parseFloat(getComputedStyle(head).top) + head.offsetHeight;
+
+      const showLine = (offset: number): void => {
+        const top = lineTop(textarea, offset);
+        if (mode === "split") {
+          textarea.scrollTop = top;
+          return;
+        }
+        globalThis.scrollBy({ top: textarea.getBoundingClientRect().top + top - barBottom() });
+      };
+
       const updateOutline = (md: string): void => {
         const headings = extractMarkdownHeadings(md);
         outlineBtn.hidden = headings.length === 0;
         outlineBtn.textContent = `Outline (${headings.length})`;
         if (headings.length === 0) {
-          outlineOpen = false;
+          outlineBtn.setAttribute("aria-expanded", "false");
           outlinePanel.hidden = true;
           outlinePanel.replaceChildren();
           return;
@@ -1619,17 +1717,15 @@ function renderField(
                 type: "button",
                 class: `md-outline-item level-${Math.min(4, Math.max(1, h.level))}`,
                 onClick: () => {
-                  textarea.focus();
-                  textarea.setSelectionRange(h.offset, h.offset);
-                  const maxScroll = Math.max(0, textarea.scrollHeight - textarea.clientHeight);
-                  const totalLen = Math.max(1, textarea.value.length);
-                  textarea.scrollTop = Math.round((h.offset / totalLen) * maxScroll);
-                  if (mode !== "edit") {
-                    const targetEl = preview.querySelectorAll("h1, h2, h3, h4")[idx];
-                    if (targetEl instanceof HTMLElement) {
-                      targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
-                    }
+                  const heading = preview.querySelectorAll("h1, h2, h3, h4")[idx];
+                  if (mode === "preview") {
+                    if (heading === undefined) return;
+                    globalThis.scrollBy({ top: heading.getBoundingClientRect().top - barBottom() });
+                    return;
                   }
+                  textarea.focus({ preventScroll: true });
+                  textarea.setSelectionRange(h.offset, h.offset);
+                  showLine(h.offset);
                 },
               },
               h.text,
@@ -1638,38 +1734,29 @@ function renderField(
         );
       };
 
-      outlineBtn.addEventListener("click", () => {
-        outlineOpen = !outlineOpen;
-        outlinePanel.hidden = !outlineOpen;
-        outlineBtn.classList.toggle("active", outlineOpen);
-      });
+      /** Has a button show and hide a panel. */
+      const opens = (button: HTMLButtonElement, panel: HTMLElement): void => {
+        button.addEventListener("click", () => {
+          panel.hidden = !panel.hidden;
+          button.setAttribute("aria-expanded", String(!panel.hidden));
+        });
+      };
+      opens(outlineBtn, outlinePanel);
 
-      const refreshMarkdownState = (nextValue: string): void => {
-        container[field.name] = nextValue;
-        counter.textContent = formatStats(nextValue);
-        edited();
-        updateOutline(nextValue);
-        if (mode !== "edit") {
-          preview.innerHTML = renderMarkdownPreview(nextValue);
+      const uploadNote = el("p", { class: "md-upload", role: "status", hidden: true });
+
+      const uploadInlineImages = async (files: readonly File[]): Promise<void> => {
+        for (const [index, file] of files.entries()) {
+          uploadNote.hidden = false;
+          uploadNote.textContent = files.length === 1
+            ? `Uploading ${file.name}…`
+            : `Uploading ${file.name} (${index + 1} of ${files.length})…`;
+          await uploadInlineImage(file, index > 0);
         }
+        uploadNote.hidden = true;
       };
 
-      const applyEdit = (before: string, after: string, placeholder: string): void => {
-        const next = wrapSelection(
-          textarea.value,
-          textarea.selectionStart,
-          textarea.selectionEnd,
-          before,
-          after,
-          placeholder,
-        );
-        textarea.value = next.value;
-        textarea.focus();
-        textarea.setSelectionRange(next.cursor, next.cursor);
-        refreshMarkdownState(next.value);
-      };
-
-      const uploadInlineImage = async (file: File): Promise<void> => {
+      const uploadInlineImage = async (file: File, onNewLine: boolean): Promise<void> => {
         try {
           const form = new FormData();
           form.append("file", file);
@@ -1678,19 +1765,22 @@ function renderField(
             body: form,
           });
           const snippet = `![${file.name}](${res.url})`;
+          if (composing) {
+            // Text put in between would break what the input method is at.
+            await new Promise((resolve) => textarea.addEventListener("compositionend", () => setTimeout(resolve), { once: true }));
+          }
           if (!textarea.isConnected) {
             showStatus(`Uploaded, but its entry is no longer open. To add it there: ${snippet}`, "ok");
             return;
           }
-          const next = insertAtCursor(
-            textarea.value,
-            textarea.selectionStart,
-            textarea.selectionEnd,
-            snippet,
-          );
-          textarea.value = next.value;
-          textarea.setSelectionRange(next.cursor, next.cursor);
-          refreshMarkdownState(next.value);
+          const writesElsewhere = document.activeElement !== textarea && document.activeElement !== document.body;
+          const edit = insertText(textarea.selectionStart, textarea.selectionEnd, onNewLine ? `\n${snippet}` : snippet);
+          if (writesElsewhere || textarea.hidden) {
+            textarea.setRangeText(edit.insert, edit.from, edit.to, "end");
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+          } else {
+            typeEdit(textarea, edit);
+          }
           showStatus(`Uploaded ${res.url}`, "ok");
         } catch (err) {
           showStatus(`Upload failed: ${errorMessage(err)}`, "err");
@@ -1700,13 +1790,35 @@ function renderField(
       const inlineImageInput = el("input", {
         type: "file",
         accept: "image/*",
+        multiple: true,
         hidden: true,
         onChange: (e) => {
           const target = e.target as HTMLInputElement;
-          const file = target.files?.[0];
-          if (file !== undefined) void uploadInlineImage(file);
+          const files = [...target.files ?? []];
+          target.value = ""; // so that the same file can be chosen again
+          textarea.focus({ preventScroll: true });
+          void uploadInlineImages(files);
         },
       });
+
+      const wrapIn = (before: string, after: string, placeholder: string) => (): void =>
+        typeEdit(
+          textarea,
+          wrapSelection(textarea.value, textarea.selectionStart, textarea.selectionEnd, before, after, placeholder),
+        );
+      const block = (before: string, after: string, placeholder: string) => (): void =>
+        typeEdit(
+          textarea,
+          wrapBlock(textarea.value, textarea.selectionStart, textarea.selectionEnd, before, after, placeholder),
+        );
+      const lines = (prefix: string, placeholder: string) => (): void =>
+        typeEdit(
+          textarea,
+          prefixLines(textarea.value, textarea.selectionStart, textarea.selectionEnd, prefix, placeholder),
+        );
+      const bold = wrapIn("**", "**", "bold");
+      const italic = wrapIn("*", "*", "italic");
+      const link = wrapIn("[", "](https://)", "link");
 
       const cheatsheet = el(
         "div",
@@ -1721,169 +1833,193 @@ function renderField(
         " Quote  ·  ",
         el("code", {}, "| A | B |"),
         " Table  ·  ",
+        el("code", {}, `${mod}B`),
+        " ",
+        el("code", {}, `${mod}I`),
+        " ",
+        el("code", {}, `${mod}K`),
+        " Bold, italic, link  ·  ",
         el("code", {}, "Ctrl+P"),
         " Split preview  ·  ",
         el("code", {}, "Ctrl+\\"),
-        " Toggle sidebar",
+        " Toggle sidebar  ·  Paste a URL on selected words to link them  ·  Paste or drop images to upload them",
       );
+
+      const tool = (label: string, face: Child, onClick: () => void): HTMLButtonElement =>
+        el("button", { type: "button", class: "md-tool", title: label, "aria-label": label, onClick }, face);
 
       const syntaxBtn = el("button", {
         type: "button",
-        class: "btn-ghost md-format-btn",
-        title: "Toggle Markdown syntax guide",
-        onClick: () => {
-          cheatsheetOpen = !cheatsheetOpen;
-          cheatsheet.hidden = !cheatsheetOpen;
-          syntaxBtn.classList.toggle("active", cheatsheetOpen);
-        },
+        class: "md-tool",
+        title: "Markdown syntax guide",
+        "aria-label": "Markdown syntax guide",
+        "aria-expanded": "false",
       }, "?");
+      opens(syntaxBtn, cheatsheet);
 
       const formatBar = el(
         "div",
-        { class: "md-format-bar" },
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("## ", "", "Heading"),
-        }, "H2"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("**", "**", "bold"),
-        }, "B"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("*", "*", "italic"),
-        }, "I"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("~~", "~~", "strikethrough"),
-        }, "Strike"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("`", "`", "code"),
-        }, "Code"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("```ts\n", "\n```", "// code"),
-        }, "Code Block"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("> ", "", "Quote"),
-        }, "Quote"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("[", "](https://)", "link"),
-        }, "Link"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("- ", "", "Item"),
-        }, "List"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => applyEdit("- [ ] ", "", "Task"),
-        }, "Checklist"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () =>
-            applyEdit(
-              "| Column 1 | Column 2 |\n| --- | --- |\n| ",
-              " | Value 2 |",
-              "Value 1",
-            ),
-        }, "Table"),
-        el("button", {
-          type: "button",
-          class: "btn-ghost md-format-btn",
-          onClick: () => inlineImageInput.click(),
-        }, "Image"),
+        { class: "md-format-bar", role: "group", "aria-label": "Formatting" },
+        tool("Heading", "H2", lines("## ", "Heading")),
+        tool(`Bold (${mod}B)`, el("strong", {}, "B"), bold),
+        tool(`Italic (${mod}I)`, el("em", {}, "I"), italic),
+        tool("Strikethrough", icon("strike"), wrapIn("~~", "~~", "strikethrough")),
+        tool(`Link (${mod}K)`, icon("link"), link),
+        tool("Image", icon("image"), () => inlineImageInput.click()),
+        el("span", { class: "md-tool-sep", "aria-hidden": "true" }),
+        tool("List", icon("list"), lines("- ", "Item")),
+        tool("Checklist", icon("task"), lines("- [ ] ", "Task")),
+        tool("Quote", icon("quote"), lines("> ", "Quote")),
+        tool("Code", icon("code"), wrapIn("`", "`", "code")),
+        tool("Code block", icon("codeBlock"), block("```ts\n", "\n```", "// code")),
+        tool(
+          "Table",
+          icon("table"),
+          block("| Column 1 | Column 2 |\n| --- | --- |\n| ", " | Value 2 |", "Value 1"),
+        ),
         syntaxBtn,
         inlineImageInput,
       );
+
+      textarea.addEventListener("compositionstart", () => {
+        composing = true;
+      });
+      textarea.addEventListener("compositionend", () => {
+        composing = false;
+      });
+      textarea.addEventListener("keydown", (e) => {
+        // 229 is the Enter that takes what an input method offers; Safari sends it once composing is over.
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (textarea.selectionStart !== textarea.selectionEnd) return;
+          const edit = continueLine(textarea.value, textarea.selectionStart);
+          if (edit === null) return;
+          e.preventDefault();
+          typeEdit(textarea, edit);
+          return;
+        }
+        // On a Mac, Ctrl with these letters moves the caret and deletes.
+        if (!(onMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) || e.shiftKey || e.altKey) return;
+        const format = { b: bold, i: italic, k: link }[e.key.toLowerCase()];
+        if (format === undefined) return;
+        e.preventDefault();
+        format();
+      });
 
       textarea.addEventListener("scroll", () => {
         if (mode !== "split" || syncRafPending) return;
         syncRafPending = true;
         globalThis.requestAnimationFrame(() => {
           syncRafPending = false;
-          preview.scrollTop = computeSyncedScrollTop(
-            textarea.scrollTop,
-            textarea.scrollHeight,
-            textarea.clientHeight,
-            preview.scrollHeight,
-            preview.clientHeight,
-          );
+          syncPreview();
         });
       });
+      const syncPreview = (): void => {
+        preview.scrollTop = computeSyncedScrollTop(
+          textarea.scrollTop,
+          textarea.scrollHeight,
+          textarea.clientHeight,
+          preview.scrollHeight,
+          preview.clientHeight,
+        );
+      };
 
       textarea.addEventListener("dragover", (e) => {
+        if (!e.dataTransfer?.types.includes("Files")) return;
         e.preventDefault();
+        wrap.classList.add("md-dropping");
       });
+      textarea.addEventListener("dragleave", () => wrap.classList.remove("md-dropping"));
       textarea.addEventListener("drop", (e) => {
-        const file = e.dataTransfer?.files[0];
-        if (file === undefined || !file.type.startsWith("image/")) return;
+        wrap.classList.remove("md-dropping");
+        const images = [...e.dataTransfer?.files ?? []].filter((file) => file.type.startsWith("image/"));
+        if (images.length === 0) return;
         e.preventDefault();
-        void uploadInlineImage(file);
+        textarea.focus({ preventScroll: true });
+        void uploadInlineImages(images);
       });
       textarea.addEventListener("paste", (e) => {
-        const items = e.clipboardData?.items;
-        if (items === undefined) return;
-        for (const item of items) {
-          if (item.type.startsWith("image/")) {
-            const file = item.getAsFile();
-            if (file !== null) {
-              e.preventDefault();
-              void uploadInlineImage(file);
-              break;
-            }
-          }
+        const data = e.clipboardData;
+        if (data === null) return;
+        const { selectionStart: from, selectionEnd: to } = textarea;
+        const linked = linkFromPaste(textarea.value.slice(from, to), data.getData("text/plain"));
+        if (linked !== null) {
+          e.preventDefault();
+          typeEdit(textarea, insertText(from, to, linked));
+          return;
+        }
+        for (const item of data.items) {
+          const file = item.type.startsWith("image/") ? item.getAsFile() : null;
+          if (file === null) continue;
+          e.preventDefault();
+          void uploadInlineImages([file]);
+          break;
         }
       });
 
       const wrap = el("div", { class: "md-editor-wrap" }, textarea, preview);
-      const editBtn = el("button", { type: "button", class: "btn-ghost" }, "Edit");
-      const splitBtn = el("button", { type: "button", class: "btn-ghost" }, "Split");
-      const prevBtn = el("button", { type: "button", class: "btn-ghost" }, "Preview");
+      const modeBtn = (label: string, to: MdMode, title: string): HTMLButtonElement =>
+        el("button", { type: "button", class: "md-mode", title, onClick: () => setMode(to) }, label);
+      const modeBtns: Readonly<Record<MdMode, HTMLButtonElement>> = {
+        edit: modeBtn("Edit", "edit", "Write"),
+        split: modeBtn("Split", "split", "Write beside the preview (Ctrl+P)"),
+        preview: modeBtn("Preview", "preview", "Read it as an article"),
+      };
+      const head = el(
+        "div",
+        { class: "md-head" },
+        el(
+          "div",
+          { class: "md-toolbar" },
+          formatBar,
+          el(
+            "div",
+            { class: "md-views" },
+            outlineBtn,
+            el("div", { class: "md-modes", role: "group", "aria-label": "View" }, ...Object.values(modeBtns)),
+          ),
+        ),
+        outlinePanel,
+        cheatsheet,
+        uploadNote,
+      );
+
+      /** How far one has read, from 0 to 1, by what is at the top. */
+      const place = (): number => {
+        const shown = mode === "preview" ? preview : textarea;
+        if (mode === "split") return shown.scrollTop / Math.max(1, shown.scrollHeight);
+        const { top, height } = shown.getBoundingClientRect();
+        return Math.max(0, Math.min(1, (barBottom() - top) / Math.max(1, height)));
+      };
+      const goTo = (at: number): void => {
+        if (mode === "split") {
+          textarea.scrollTop = at * textarea.scrollHeight;
+          if (document.activeElement === textarea) {
+            const caret = lineTop(textarea, textarea.selectionStart) - textarea.scrollTop;
+            if (caret < 0 || caret > textarea.clientHeight * 0.9) textarea.scrollTop += caret - textarea.clientHeight / 2;
+          }
+          syncPreview();
+          if (at > 0) globalThis.scrollBy({ top: wrap.getBoundingClientRect().top - barBottom() });
+          return;
+        }
+        if (at === 0) return;
+        const { top, height } = (mode === "preview" ? preview : textarea).getBoundingClientRect();
+        globalThis.scrollBy({ top: top + at * height - barBottom() });
+      };
 
       const setMode = (nextMode: MdMode): void => {
+        const at = textarea.isConnected ? place() : 0;
         mode = nextMode;
         textarea.hidden = mode === "preview";
         preview.hidden = mode === "edit";
         formatBar.hidden = mode === "preview";
-        if (mode === "preview") {
-          cheatsheet.hidden = true;
-        } else if (cheatsheetOpen) {
-          cheatsheet.hidden = false;
-        }
-        wrap.className = mode === "split" ? "md-editor-wrap md-split" : "md-editor-wrap";
-        if (mode !== "edit") {
-          preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
-          if (mode === "split") {
-            preview.scrollTop = computeSyncedScrollTop(
-              textarea.scrollTop,
-              textarea.scrollHeight,
-              textarea.clientHeight,
-              preview.scrollHeight,
-              preview.clientHeight,
-            );
-          }
-        }
-        editBtn.disabled = mode === "edit";
-        splitBtn.disabled = mode === "split";
-        prevBtn.disabled = mode === "preview";
+        cheatsheet.hidden = mode === "preview" || syntaxBtn.getAttribute("aria-expanded") !== "true";
+        wrap.classList.toggle("md-split", mode === "split");
+        if (mode !== "edit") preview.innerHTML = renderMarkdownPreview(toStringValue(container[field.name]));
+        for (const [of, button] of Object.entries(modeBtns)) button.setAttribute("aria-pressed", String(of === mode));
+        fitHeight();
+        if (textarea.isConnected) goTo(at);
       };
-      editBtn.addEventListener("click", () => setMode("edit"));
-      splitBtn.addEventListener("click", () => setMode("split"));
-      prevBtn.addEventListener("click", () => setMode("preview"));
       if (state.toggleMarkdownPreview === null) {
         state.toggleMarkdownPreview = () => {
           setMode(mode === "split" ? "edit" : "split");
@@ -1894,19 +2030,16 @@ function renderField(
 
       return el(
         "div",
-        { class: wrapperClass },
+        { class: `${wrapperClass} md-field` },
+        label,
+        hint,
         el(
           "div",
-          { class: "sidebar-row" },
-          label,
-          el("div", { class: "md-toolbar" }, outlineBtn, editBtn, splitBtn, prevBtn),
+          { class: "md-editor" },
+          head,
+          wrap,
+          el("div", { class: "card-footer" }, counter),
         ),
-        hint,
-        outlinePanel,
-        formatBar,
-        cheatsheet,
-        wrap,
-        el("div", { class: "card-footer" }, counter),
       );
     }
 
@@ -2630,6 +2763,10 @@ els.sidebarCollapseBtn.addEventListener("click", () => {
 els.sidebarExpandBtn.addEventListener("click", () => {
   setSidebarCollapsed(false);
 });
+// What sticks below the top bar has to know how high it is, which its notices change.
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--topbar-h", `${els.topbar.offsetHeight}px`);
+}).observe(els.topbar);
 els.form.addEventListener("input", () => edited());
 els.form.addEventListener("change", () => edited()); // some fields take their value only then
 globalThis.addEventListener("keydown", (e) => {
