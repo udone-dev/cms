@@ -19,7 +19,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -44,10 +43,10 @@ var (
 
 // EntrySummary represents one entry in a collection listing.
 type EntrySummary struct {
-	Slug     string   `json:"slug"`
-	Summary  string   `json:"summary"`
-	Date     string   `json:"date,omitempty"`
-	Locales  []string `json:"locales"`
+	Slug    string   `json:"slug"`
+	Summary string   `json:"summary"`
+	Date    string   `json:"date,omitempty"`
+	Locales []string `json:"locales"`
 }
 
 // Entry holds all locale documents for a single collection entry.
@@ -215,18 +214,8 @@ func (s *LocalGitStore) ListEntries(ctx context.Context, collectionName string) 
 			Locales: present,
 		})
 	}
-	hasDates := false
-	for _, item := range summaries {
-		if item.Date != "" {
-			hasDates = true
-			break
-		}
-	}
-	sort.Slice(summaries, func(i, j int) bool {
-		if hasDates && summaries[i].Date != summaries[j].Date {
-			return summaries[i].Date > summaries[j].Date
-		}
-		return summaries[i].Slug < summaries[j].Slug
+	slices.SortFunc(summaries, func(a, b EntrySummary) int {
+		return cmp.Or(cmp.Compare(b.Date, a.Date), cmp.Compare(a.Slug, b.Slug)) // the newest first
 	})
 	return summaries, nil
 }
@@ -387,20 +376,13 @@ func (s *LocalGitStore) SaveEntry(
 		return nil, err
 	}
 	for _, w := range writes {
-		dir := path.Dir(w.relPath)
-		if err := s.root.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf("create dir %q: %w", dir, err)
-		}
-		if err := s.root.WriteFile(w.relPath, w.content, 0o644); err != nil {
-			return nil, fmt.Errorf("write %q: %w", w.relPath, err)
+		if err := writeFile(s.root, w.relPath, w.content); err != nil {
+			return nil, errors.Join(err, s.restoreSnapshots(snaps))
 		}
 	}
 
-	build := s.runBuildIn(ctx, s.rootDir)
+	build := s.buildOrRestore(ctx, snaps)
 	if build.Ran && !build.OK {
-		if rErr := s.restoreSnapshots(snaps); rErr != nil {
-			s.logger.Warn("rollback files after build failure failed", "err", rErr)
-		}
 		s.logger.Info("entry save aborted: build failed",
 			"site_id", s.siteID,
 			"collection", collectionName,
@@ -481,7 +463,7 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return nil, fmt.Errorf("remove %q: %w", relPath, err)
+			return nil, errors.Join(fmt.Errorf("remove %q: %w", relPath, err), s.restoreSnapshots(snaps))
 		}
 		removed = append(removed, relPath)
 	}
@@ -489,11 +471,8 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 		return nil, fmt.Errorf("%w: %s/%s", ErrNotFound, collectionName, slug)
 	}
 
-	build := s.runBuildIn(ctx, s.rootDir)
+	build := s.buildOrRestore(ctx, snaps)
 	if build.Ran && !build.OK {
-		if rErr := s.restoreSnapshots(snaps); rErr != nil {
-			s.logger.Warn("rollback files after delete build failure failed", "err", rErr)
-		}
 		s.logger.Info("entry delete aborted: build failed",
 			"site_id", s.siteID,
 			"collection", collectionName,
@@ -539,7 +518,7 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 		return "", fmt.Errorf("%w: media_folder is not configured", ErrNotAllowed)
 	}
 	base := strings.TrimRight(path.Base(strings.ReplaceAll(filename, "\\", "/")), ".")
-	ext := mediaBadChars.ReplaceAllString(path.Ext(base), "")
+	ext := strings.TrimSuffix(mediaBadChars.ReplaceAllString(path.Ext(base), ""), ".") // no dot alone, as of photo.写真
 	stem := strings.Trim(mediaBadChars.ReplaceAllString(strings.TrimSuffix(base, path.Ext(base)), "-"), "-.")
 	stem = cmp.Or(stem, "file") // as of 写真.png
 
@@ -551,12 +530,8 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 	defer s.mu.Unlock()
 
 	relPath := path.Join(cleanSlash(s.schema.MediaFolder), safe)
-	dir := path.Dir(relPath)
-	if err := s.root.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("create media dir %q: %w", dir, err)
-	}
-	if err := s.root.WriteFile(relPath, data, 0o644); err != nil {
-		return "", fmt.Errorf("write media %q: %w", relPath, err)
+	if err := writeFile(s.root, relPath, data); err != nil {
+		return "", err
 	}
 
 	if s.autoCommit && s.hasGitDir() {
@@ -629,6 +604,18 @@ func (s *LocalGitStore) entryRelPath(col *schema.Collection, locale, slug string
 	return path.Join(s.entryDir(col, locale), slug+".md")
 }
 
+// writeFile writes a file and the directories it is in, none of them outside root.
+func writeFile(root *os.Root, relPath string, data []byte) error {
+	dir := path.Dir(relPath)
+	if err := root.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create dir %q: %w", dir, err)
+	}
+	if err := root.WriteFile(relPath, data, 0o644); err != nil {
+		return fmt.Errorf("write %q: %w", relPath, err)
+	}
+	return nil
+}
+
 func (s *LocalGitStore) hasGitDir() bool {
 	_, err := s.root.Stat(".git")
 	return err == nil
@@ -672,6 +659,17 @@ func (s *LocalGitStore) restoreSnapshots(snaps []fileSnapshot) error {
 	return joined
 }
 
+// buildOrRestore builds the site, and puts the files of snaps back if that fails.
+func (s *LocalGitStore) buildOrRestore(ctx context.Context, snaps []fileSnapshot) BuildResult {
+	build := s.runBuildIn(ctx, s.rootDir)
+	if build.Ran && !build.OK {
+		if err := s.restoreSnapshots(snaps); err != nil {
+			s.logger.Warn("rollback files after build failure failed", "err", err)
+		}
+	}
+	return build
+}
+
 func (s *LocalGitStore) commitAndPush(ctx context.Context, relPaths []string, message string) (commitSHA string, pushed bool, pushErrMsg string, err error) {
 	if !s.autoCommit || !s.hasGitDir() {
 		return "", false, "", nil
@@ -682,11 +680,7 @@ func (s *LocalGitStore) commitAndPush(ctx context.Context, relPaths []string, me
 	}
 	if s.autoPush && sha != "" {
 		if out, pErr := s.gitPushCurrentBranch(ctx); pErr != nil {
-			msg := strings.TrimSpace(out)
-			if msg == "" {
-				msg = pErr.Error()
-			}
-			return sha, false, msg, nil
+			return sha, false, cmp.Or(strings.TrimSpace(out), pErr.Error()), nil
 		}
 		return sha, true, "", nil
 	}
@@ -714,16 +708,14 @@ func (s *LocalGitStore) gitCommit(ctx context.Context, relPaths []string, messag
 		return "", fmt.Errorf("git add: %s: %w", strings.TrimSpace(out), err)
 	}
 
-	diffCmd := exec.CommandContext(ctx, "git", "diff", "--cached", "--quiet")
-	diffCmd.Dir = s.rootDir
-	if err := diffCmd.Run(); err == nil {
+	_, err := s.execGit(ctx, "diff", "--cached", "--quiet")
+	if err == nil {
 		// Nothing staged to commit.
 		return "", nil
-	} else {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-			return "", fmt.Errorf("git diff --cached: %w", err)
-		}
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		return "", fmt.Errorf("git diff --cached: %w", err)
 	}
 
 	if out, err := s.execGit(ctx, "commit", "-m", message); err != nil {
@@ -801,7 +793,7 @@ func (s *LocalGitStore) copySite(dir string) error {
 }
 
 // writeDraft writes the locales of an entry into dir, a copy of the site.
-func (s *LocalGitStore) writeDraft(dir, collectionName, slug string, locales map[string]map[string]any) error {
+func (s *LocalGitStore) writeDraft(dir, collectionName, slug string, locales map[string]map[string]any) (retErr error) {
 	if !slugPattern.MatchString(slug) {
 		return fmt.Errorf("%w: %q", ErrInvalidSlug, slug)
 	}
@@ -812,6 +804,11 @@ func (s *LocalGitStore) writeDraft(dir, collectionName, slug string, locales map
 	if err := s.checkLocales(col, locales); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("store: write draft: %w", err)
+	}
+	defer func() { retErr = errors.Join(retErr, root.Close()) }()
 	for loc, data := range locales {
 		if err := schema.ValidateEntry(col, data); err != nil {
 			return err
@@ -821,11 +818,7 @@ func (s *LocalGitStore) writeDraft(dir, collectionName, slug string, locales map
 		if err != nil {
 			return fmt.Errorf("store: format %s/%s (%s): %w", collectionName, slug, loc, err)
 		}
-		dest := filepath.Join(dir, filepath.FromSlash(s.entryRelPath(col, loc, slug)))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return fmt.Errorf("store: write draft: %w", err)
-		}
-		if err := os.WriteFile(dest, formatted, 0o644); err != nil {
+		if err := writeFile(root, s.entryRelPath(col, loc, slug), formatted); err != nil {
 			return fmt.Errorf("store: write draft: %w", err)
 		}
 	}
@@ -869,7 +862,7 @@ func copyDirFiltered(src, dst string, skip map[string]bool) error {
 			return os.MkdirAll(dst, 0o755)
 		}
 		top := strings.Split(filepath.ToSlash(rel), "/")[0]
-		if skip != nil && skip[top] {
+		if skip[top] {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -892,15 +885,8 @@ func copyDirFiltered(src, dst string, skip map[string]bool) error {
 }
 
 func renderSummary(tmpl string, fields map[string]any, fallback string) string {
-	if strings.TrimSpace(tmpl) == "" {
-		return fallback
-	}
 	rendered := templatePattern.ReplaceAllStringFunc(tmpl, func(match string) string {
-		sub := templatePattern.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return ""
-		}
-		key := sub[1]
+		key := templatePattern.FindStringSubmatch(match)[1]
 		if key == "slug" {
 			return fallback
 		}
@@ -909,11 +895,7 @@ func renderSummary(tmpl string, fields map[string]any, fallback string) string {
 		}
 		return ""
 	})
-	rendered = strings.TrimSpace(rendered)
-	if rendered == "" {
-		return fallback
-	}
-	return rendered
+	return cmp.Or(strings.TrimSpace(rendered), fallback)
 }
 
 func cleanSlash(p string) string {
