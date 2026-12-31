@@ -29,6 +29,8 @@
 - **Fixed:** the hosted editor opens a site whose owner on GitHub is named `health` or `auth`.
 - **Fixed:** the browser asks before the page is left while it holds text that could not be kept, as when another site is chosen.
 - Fixed: in `udonecms serve`, a Git hook that hangs is given up after 5 minutes. It would have kept every later publish waiting.
+- Fixed: in `udonecms serve` with `-push`, a change is pushed also if the page is closed while Git commits it.
+- Fixed: an older draft came back over what was published, if the browser had no room to keep the last of what was written.
 
 ## [v0.4.0] - 2026-12-27
 

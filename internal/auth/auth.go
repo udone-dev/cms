@@ -197,6 +197,9 @@ func (s *Service) RequestMagicLink(ctx context.Context, email string) error {
 	}
 
 	rawToken := randomToken(32)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM magic_links WHERE expires_at < ?`, s.now().Unix()); err != nil {
+		return fmt.Errorf("auth: delete expired magic links: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO magic_links (token_hash, user_id, expires_at) VALUES (?, ?, ?)`,
 		hashToken(rawToken), u.ID, s.now().Add(magicLinkTTL).Unix(),
@@ -333,6 +336,9 @@ type sqlExecer interface {
 func (s *Service) createSession(ctx context.Context, exec sqlExecer, userID string) (string, error) {
 	raw := randomToken(32)
 	now := s.now()
+	if _, err := exec.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, now.Unix()); err != nil {
+		return "", fmt.Errorf("auth: delete expired sessions: %w", err)
+	}
 	if _, err := exec.ExecContext(ctx,
 		`INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
 		hashToken(raw), userID, now.Add(sessionTTL).Unix(), now.Unix(),

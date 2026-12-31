@@ -352,6 +352,9 @@ func (s *LocalGitStore) SaveEntry(
 		}
 	}
 
+	if err := s.checkNoMerge(ctx); err != nil {
+		return nil, err
+	}
 	snaps, err := s.snapshotFiles(relPaths)
 	if err != nil {
 		return nil, err
@@ -435,6 +438,9 @@ func (s *LocalGitStore) DeleteEntry(ctx context.Context, collectionName, slug st
 	for _, loc := range s.collectionLocales(col) {
 		candidates = append(candidates, s.entryRelPath(col, loc, slug))
 	}
+	if err := s.checkNoMerge(ctx); err != nil {
+		return nil, err
+	}
 	snaps, err := s.snapshotFiles(candidates)
 	if err != nil {
 		return nil, err
@@ -510,6 +516,9 @@ func (s *LocalGitStore) SaveMedia(ctx context.Context, filename string, data []b
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.checkNoMerge(ctx); err != nil {
+		return "", err
+	}
 	relPath := path.Join(cleanSlash(s.schema.MediaFolder), safe)
 	if err := writeFile(s.root, relPath, data); err != nil {
 		return "", err
@@ -651,7 +660,7 @@ func (s *LocalGitStore) buildOrRestore(ctx context.Context, snaps []fileSnapshot
 	return build
 }
 
-// finishLimit is how long a commit, or its undoing, may take once whoever asked for
+// finishLimit is how long a commit with its push, or its undoing, may take once whoever asked for
 // it has left: a hook that hangs must not keep the store locked for ever.
 const finishLimit = 5 * time.Minute
 
@@ -675,15 +684,17 @@ func (s *LocalGitStore) commitAndPush(ctx context.Context, stage stageCommand, r
 	}
 	// Whoever asked may leave meanwhile, and a commit that is made must not be taken
 	// for one that failed.
-	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishLimit)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishLimit)
 	defer cancel()
-	sha, err := s.gitCommit(commitCtx, stage, relPaths, message)
+	sha, err := s.gitCommit(ctx, stage, relPaths, message)
 	if err != nil {
 		return "", false, "", err
 	}
 	if s.autoPush && sha != "" {
 		if out, pErr := s.gitPushCurrentBranch(ctx); pErr != nil {
-			return sha, false, cmp.Or(strings.TrimSpace(out), pErr.Error()), nil
+			pushErrMsg = cmp.Or(strings.TrimSpace(out), pErr.Error())
+			s.logger.Warn("push failed", "commit", sha, "err", pushErrMsg)
+			return sha, false, pushErrMsg, nil
 		}
 		return sha, true, "", nil
 	}
@@ -738,11 +749,6 @@ func (s *LocalGitStore) gitCommit(ctx context.Context, stage stageCommand, relPa
 	}
 
 	if out, err := s.execGit(ctx, slices.Concat([]string{"commit", "-m", message, "--"}, changed)...); err != nil {
-		for _, head := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD"} { // Git commits no files alone then
-			if _, headErr := s.execGit(ctx, "rev-parse", "--quiet", "--verify", head); headErr == nil {
-				return "", fmt.Errorf("%w: finish the merge or cherry-pick in the site's repository first", ErrNotAllowed)
-			}
-		}
 		return "", fmt.Errorf("git commit: %s: %w", strings.TrimSpace(out), err)
 	}
 	sha, err := s.execGit(ctx, "rev-parse", "--short", "HEAD")
@@ -750,6 +756,20 @@ func (s *LocalGitStore) gitCommit(ctx context.Context, stage stageCommand, relPa
 		return "", fmt.Errorf("git rev-parse: %w", err)
 	}
 	return strings.TrimSpace(sha), nil
+}
+
+// checkNoMerge refuses a change that is to be committed during a merge: Git commits
+// no files alone then, and to stage them would replace what the merge has of them.
+func (s *LocalGitStore) checkNoMerge(ctx context.Context) error {
+	if !s.autoCommit || !s.hasGitDir() {
+		return nil
+	}
+	for _, head := range []string{"MERGE_HEAD", "CHERRY_PICK_HEAD"} {
+		if _, err := s.execGit(ctx, "rev-parse", "--quiet", "--verify", head); err == nil {
+			return fmt.Errorf("%w: finish the merge or cherry-pick in the site's repository first", ErrNotAllowed)
+		}
+	}
+	return nil
 }
 
 // unstage takes relPaths out of the next commit.

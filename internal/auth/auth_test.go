@@ -284,6 +284,28 @@ func TestService_RequestMagicLink_ForgetsOldRequests(t *testing.T) {
 	assert.Len(t, svc.rates, 1)
 }
 
+func TestService_DeletesExpiredLinksAndSessions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	svc, mailer, now := testAuthService(t)
+	_, err := svc.EnsureUser(ctx, "a@example.com", "editor")
+	require.NoError(t, err)
+	for i := range 2 {
+		require.NoError(t, svc.RequestMagicLink(ctx, "a@example.com"))
+		_, _, err = svc.VerifyMagicLink(ctx, extractToken(t, mailer.messages()[i].link))
+		require.NoError(t, err)
+		if i == 0 {
+			*now = now.Add(sessionTTL + time.Second)
+		}
+	}
+
+	var links, sessions int
+	require.NoError(t, svc.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM magic_links), (SELECT COUNT(*) FROM sessions)`).Scan(&links, &sessions))
+	assert.Equal(t, 1, links)
+	assert.Equal(t, 1, sessions)
+}
+
 func TestService_RequestMagicLink_ConcurrentRateLimit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
