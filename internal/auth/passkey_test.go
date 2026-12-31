@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"testing"
@@ -186,6 +187,23 @@ func TestService_BeginPasskeyLogin(t *testing.T) {
 	}
 }
 
+// Anyone may ask for a challenge, so those never used are not kept.
+func TestService_BeginPasskeyLogin_DeletesExpiredChallenges(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	svc, _, now := testAuthService(t)
+	_, _, err := svc.BeginPasskeyLogin(ctx, "")
+	require.NoError(t, err)
+	*now = now.Add(webauthnTTL + time.Second)
+	_, _, err = svc.BeginPasskeyLogin(ctx, "")
+	require.NoError(t, err)
+
+	var kept int
+	require.NoError(t, svc.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM webauthn_sessions`).Scan(&kept))
+	assert.Equal(t, 1, kept)
+}
+
 func TestService_FinishPasskeyLogin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -335,18 +353,24 @@ func TestService_FinishPasskeyLogin_LookupFails(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	svc, _, _ := testAuthService(t)
-	user, err := svc.EnsureUser(ctx, "pk@foalk.co.jp", "admin")
-	require.NoError(t, err)
-	device := registerPasskey(ctx, t, svc, user, "cred-1")
-	id, options, err := svc.BeginPasskeyLogin(ctx, user.Email)
-	require.NoError(t, err)
-	_, err = svc.db.ExecContext(ctx, `ALTER TABLE users RENAME TO unreadable`)
-	require.NoError(t, err)
+	for _, email := range []string{"pk@foalk.co.jp", ""} {
+		for _, table := range []string{"users", "passkeys"} {
+			t.Run(table+" for "+cmp.Or(email, "any account"), func(t *testing.T) {
+				svc, _, _ := testAuthService(t)
+				user, err := svc.EnsureUser(ctx, "pk@foalk.co.jp", "admin")
+				require.NoError(t, err)
+				device := registerPasskey(ctx, t, svc, user, "cred-1")
+				id, options, err := svc.BeginPasskeyLogin(ctx, email)
+				require.NoError(t, err)
+				_, err = svc.db.ExecContext(ctx, `ALTER TABLE `+table+` RENAME TO unreadable`)
+				require.NoError(t, err)
 
-	_, _, err = svc.FinishPasskeyLogin(ctx, id, device.get(t, options))
-	require.Error(t, err)
-	assert.NotErrorIs(t, err, ErrUnauthorized)
+				_, _, err = svc.FinishPasskeyLogin(ctx, id, device.get(t, options))
+				require.Error(t, err)
+				assert.NotErrorIs(t, err, ErrUnauthorized)
+			})
+		}
+	}
 }
 
 func TestService_FinishPasskeyLogin_ChallengeIsSingleUse(t *testing.T) {

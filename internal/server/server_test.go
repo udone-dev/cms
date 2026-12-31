@@ -626,6 +626,7 @@ func TestNew_PasskeyRegister(t *testing.T) {
 		"begin fails":                 {target: "/api/auth/passkey/register/begin", err: errors.New("locked"), wantStatus: http.StatusInternalServerError, wantSubstr: "internal server error"},
 		"finish":                      {target: finish + fakeRegisterChallenge, body: `{}`, wantStatus: http.StatusOK, wantSubstr: `"ok":true`, wantPasskeys: []string{"laptop"}},
 		"finish of another challenge": {target: finish + "forged", body: `{}`, wantStatus: http.StatusBadRequest, wantSubstr: "invalid or expired token"},
+		"finish fails":                {target: finish + fakeRegisterChallenge, body: `{}`, err: errors.New("locked"), wantStatus: http.StatusInternalServerError, wantSubstr: `"internal server error"`},
 		"finish over the limit":       {target: finish + fakeRegisterChallenge, body: strings.Repeat(" ", maxPasskeyBytes+1), wantStatus: http.StatusBadRequest, wantSubstr: "too large"},
 	}
 
@@ -662,6 +663,7 @@ func TestNew_PasskeyLogin(t *testing.T) {
 		"begin without a passkey":     {target: begin, err: auth.ErrUnauthorized, wantStatus: http.StatusUnauthorized, wantSubstr: "unauthorized"},
 		"finish":                      {target: finish + fakeLoginChallenge, body: `{}`, wantStatus: http.StatusOK, wantSubstr: `"id":"u1"`, wantCookie: true},
 		"finish of another challenge": {target: finish + "forged", body: `{}`, wantStatus: http.StatusUnauthorized, wantSubstr: "invalid or expired token"},
+		"finish fails":                {target: finish + fakeLoginChallenge, body: `{}`, err: errors.New("locked"), wantStatus: http.StatusInternalServerError, wantSubstr: `"internal server error"`},
 		"finish over the limit":       {target: finish + fakeLoginChallenge, body: strings.Repeat(" ", maxPasskeyBytes+1), wantStatus: http.StatusUnauthorized, wantSubstr: "too large"},
 	}
 

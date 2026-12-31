@@ -51,7 +51,8 @@ export async function answer(request: Request, sites: Sites, writer: string): Pr
     const path = new URL(request.url).pathname;
     if (!path.startsWith(base)) throw new RequestError(404, "not found");
     const parts = path.slice(base.length).split("/").map(decodeURIComponent);
-    switch (`${request.method} ${parts[0] ?? ""}`) {
+    // By the whole path: the owner of a site may be named health, too.
+    switch (`${request.method} ${parts.join("/")}`) {
       case "GET health": {
         const names = [...sites.keys()];
         const health: HealthResponse = {
@@ -65,7 +66,7 @@ export async function answer(request: Request, sites: Sites, writer: string): Pr
         };
         return Response.json(health);
       }
-      case "GET auth": // by Access, before the editor
+      case "GET auth/me": // by Access, before the editor
         return Response.json({ authEnabled: false });
     }
     const [owner = "", repo = "", area = "", name = "", entries, slug = "", action] = parts;

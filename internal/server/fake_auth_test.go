@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 
@@ -122,6 +123,8 @@ func (f *fakeAuth) finishPasskey(challengeID, want string, r *http.Request) erro
 	if challengeID != want {
 		return auth.ErrInvalidToken
 	}
-	_, err := io.Copy(io.Discard, r.Body)
-	return err
+	if _, err := io.Copy(io.Discard, r.Body); err != nil {
+		return fmt.Errorf("%w: %w", auth.ErrUnauthorized, err)
+	}
+	return nil
 }
