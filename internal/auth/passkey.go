@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -63,12 +64,10 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, user *User, cha
 	if err != nil {
 		return fmt.Errorf("auth: marshal credential: %w", err)
 	}
-	if strings.TrimSpace(name) == "" {
-		name = "Passkey"
-	}
+	name = cmp.Or(strings.TrimSpace(name), "Passkey")
 	if _, err := s.db.ExecContext(ctx,
 		`INSERT INTO passkeys (credential_id, user_id, data_json, name, created_at) VALUES (?, ?, ?, ?, ?)`,
-		cred.ID, user.ID, string(credJSON), strings.TrimSpace(name), s.now().Unix(),
+		cred.ID, user.ID, string(credJSON), name, s.now().Unix(),
 	); err != nil {
 		return fmt.Errorf("auth: store passkey: %w", err)
 	}
@@ -140,7 +139,10 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, challengeID string, r 
 	} else {
 		matchedUser, err = s.userByID(ctx, storedUserID)
 		if err != nil {
-			return "", nil, ErrUnauthorized
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", nil, ErrUnauthorized
+			}
+			return "", nil, fmt.Errorf("auth: lookup user: %w", err)
 		}
 		waU, loadErr := s.loadWebAuthnUser(ctx, matchedUser)
 		if loadErr != nil {
@@ -152,19 +154,18 @@ func (s *Service) FinishPasskeyLogin(ctx context.Context, challengeID string, r 
 		}
 	}
 
-	credJSON, mErr := json.Marshal(cred)
-	if mErr != nil {
-		s.logger.Warn("marshal passkey credential failed", "err", mErr)
-	} else {
-		if _, uErr := s.db.ExecContext(ctx,
+	credJSON, err := json.Marshal(cred)
+	if err == nil {
+		_, err = s.db.ExecContext(ctx,
 			`UPDATE passkeys SET data_json = ? WHERE credential_id = ?`,
 			string(credJSON), cred.ID,
-		); uErr != nil {
-			s.logger.Warn("update passkey sign count failed", "err", uErr)
-		}
+		)
+	}
+	if err != nil {
+		s.logger.Warn("update passkey sign count failed", "err", err)
 	}
 
-	sessionToken, err := s.createSession(ctx, matchedUser.ID)
+	sessionToken, err := s.createSession(ctx, s.db, matchedUser.ID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -201,10 +202,7 @@ func (s *Service) loadWebAuthnUser(ctx context.Context, user *User) (*waUser, er
 }
 
 func (s *Service) saveWebAuthnSession(ctx context.Context, userID, kind string, data *webauthn.SessionData) (string, error) {
-	id, err := randomToken(24)
-	if err != nil {
-		return "", err
-	}
+	id := randomToken(24)
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return "", fmt.Errorf("auth: marshal webauthn session: %w", err)
@@ -224,18 +222,16 @@ func (s *Service) consumeWebAuthnSession(ctx context.Context, id, kind string) (
 	}
 	var userID, storedKind, raw string
 	var expiresAt int64
+	// One statement reads and deletes, so racing requests cannot both use a challenge.
 	err := s.db.QueryRowContext(ctx,
-		`SELECT user_id, kind, data_json, expires_at FROM webauthn_sessions WHERE id = ?`,
+		`DELETE FROM webauthn_sessions WHERE id = ? RETURNING user_id, kind, data_json, expires_at`,
 		id,
 	).Scan(&userID, &storedKind, &raw, &expiresAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", ErrInvalidToken
 		}
-		return nil, "", fmt.Errorf("auth: read webauthn session: %w", err)
-	}
-	if _, delErr := s.db.ExecContext(ctx, `DELETE FROM webauthn_sessions WHERE id = ?`, id); delErr != nil {
-		s.logger.Warn("delete webauthn session failed", "err", delErr)
+		return nil, "", fmt.Errorf("auth: consume webauthn session: %w", err)
 	}
 	if storedKind != kind || s.now().Unix() > expiresAt {
 		return nil, "", ErrInvalidToken
