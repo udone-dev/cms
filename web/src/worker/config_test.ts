@@ -37,3 +37,21 @@ test("refuses a widget the editor does not have", () => {
     "unsupported widget map",
   );
 });
+
+test("reads yes and no as `udonecms serve` does", () => {
+  const { collections: [closed, open] } = parseConfig(`
+collections:
+  - { name: a, folder: a, i18n: yes, create: No, delete: no, fields: [{ name: b, required: OFF }] }
+  - { name: b, folder: b, i18n: off, create: on, delete: y, fields: [{ name: b, required: }] }
+`);
+
+  assertEquals([closed?.i18n, closed?.create, closed?.delete, closed?.fields[0]?.required], [true, false, false, false]);
+  assertEquals([open?.i18n, open?.create, open?.delete, open?.fields[0]?.required], [false, true, true, true]);
+});
+
+test("refuses a switch that is neither on nor off", () => {
+  assertThrows(
+    () => parseConfig("collections: [{ name: a, folder: a, delete: never }]"),
+    "delete of collection a is neither true nor false",
+  );
+});

@@ -37,9 +37,9 @@ function toCollection(raw: Record<string, unknown>, authorIds: readonly string[]
     name,
     label: string(raw.label),
     folder: required(raw, "folder", `collection ${name}`),
-    i18n: raw.i18n === true,
-    create: raw.create !== false,
-    delete: raw.delete !== false,
+    i18n: boolean(raw, "i18n", false, `collection ${name}`),
+    create: boolean(raw, "create", true, `collection ${name}`),
+    delete: boolean(raw, "delete", true, `collection ${name}`),
     previewPath: string(raw.preview_path),
     draftPath: string(raw.draft_path),
     summary: string(raw.summary),
@@ -57,7 +57,7 @@ function toFields(raw: unknown, authorIds: readonly string[]): Field[] {
       name,
       label: string(field.label),
       widget,
-      required: field.required !== false,
+      required: boolean(field, "required", true, `field ${name}`),
       hint: string(field.hint),
       i18n: typeof field.i18n === "boolean" ? (field.i18n ? "translate" : "none") : string(field.i18n),
       timeFormat: typeof field.time_format === "boolean" ? field.time_format : string(field.time_format),
@@ -78,6 +78,17 @@ function list(value: unknown): readonly unknown[] {
 
 function string(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+/** Reads yes and no as `udonecms serve` does, and refuses what is neither: `delete: no` must not allow it. */
+function boolean(raw: Record<string, unknown>, key: string, unset: boolean, of: string): boolean {
+  const value = raw[key];
+  switch (typeof value === "string" ? value.toLowerCase() : value) {
+    case undefined: case null: return unset;
+    case true: case "y": case "yes": case "on": return true;
+    case false: case "n": case "no": case "off": return false;
+    default: throw new Error(`${configPath}: ${key} of ${of} is neither true nor false`);
+  }
 }
 
 function required(raw: Record<string, unknown>, key: string, of: string): string {
