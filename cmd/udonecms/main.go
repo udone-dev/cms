@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -53,16 +52,25 @@ func formatVersion(ver, buildDate string) string {
 	return fmt.Sprintf("udonecms %s", ver)
 }
 
-type errWriter struct {
-	w   io.Writer
-	err error
+// inRoot is path, taken from root unless it is absolute.
+func inRoot(root, path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(root, path)
 }
 
-func (ew *errWriter) printf(format string, args ...any) {
-	if ew.err != nil {
-		return
+// readSchema reads the CMS config at path.
+func readSchema(path string) (*schema.Schema, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config %q: %w", path, err)
 	}
-	_, ew.err = fmt.Fprintf(ew.w, format, args...)
+	sch, err := schema.ParseDecapConfig(content)
+	if err != nil {
+		return nil, fmt.Errorf("parse config %q: %w", path, err)
+	}
+	return sch, nil
 }
 
 func runTypes(args []string, stdout, stderr io.Writer) error {
@@ -80,17 +88,9 @@ func runTypes(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolve root: %w", err)
 	}
-	cfgPath := *configRel
-	if !filepath.IsAbs(cfgPath) {
-		cfgPath = filepath.Join(absRoot, cfgPath)
-	}
-	cfgBytes, err := os.ReadFile(cfgPath)
+	sch, err := readSchema(inRoot(absRoot, *configRel))
 	if err != nil {
-		return fmt.Errorf("read config %q: %w", cfgPath, err)
-	}
-	sch, err := schema.ParseDecapConfig(cfgBytes)
-	if err != nil {
-		return fmt.Errorf("parse config %q: %w", cfgPath, err)
+		return err
 	}
 
 	generated := schema.GenerateTypeScript(sch)
@@ -149,14 +149,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 
 // buildSettings is the build command and output directory in effect: a flag that
 // was given, even as empty, wins over the config file.
-func buildSettings(fs *flag.FlagSet, flags, config schema.Build) schema.Build {
+func buildSettings(fs *flag.FlagSet, config schema.Build) schema.Build {
 	out := config
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "build":
-			out.Command = flags.Command
+			out.Command = f.Value.String()
 		case "dist":
-			out.Output = flags.Output
+			out.Output = f.Value.String()
 		}
 	})
 	return out
@@ -169,8 +169,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	rootDir := fs.String("root", ".", "site repository root directory")
 	configRel := fs.String("config", "admin/config.yml", "path to CMS config relative to -root")
 	addr := fs.String("addr", "127.0.0.1:4199", "HTTP listen address")
-	buildCmd := fs.String("build", "", "build command run on publish and preview, in place of the config's build.command")
-	distRel := fs.String("dist", "", "built output directory relative to -root, in place of the config's build.output")
+	fs.String("build", "", "build command run on publish and preview, in place of the config's build.command")
+	fs.String("dist", "", "built output directory relative to -root, in place of the config's build.output")
 	autoCommit := fs.Bool("commit", true, "automatically commit published changes to local Git")
 	autoPush := fs.Bool("push", false, "automatically git push after committing published changes")
 	siteID := fs.String("site-id", "", "name of the site in the editor (defaults to its directory's)")
@@ -198,17 +198,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	if *siteID == "" {
 		*siteID = filepath.Base(absRoot)
 	}
-	cfgPath := *configRel
-	if !filepath.IsAbs(cfgPath) {
-		cfgPath = filepath.Join(absRoot, cfgPath)
-	}
-	cfgBytes, err := os.ReadFile(cfgPath)
+	cfgPath := inRoot(absRoot, *configRel)
+	sch, err := readSchema(cfgPath)
 	if err != nil {
-		return fmt.Errorf("read config %q: %w", cfgPath, err)
-	}
-	sch, err := schema.ParseDecapConfig(cfgBytes)
-	if err != nil {
-		return fmt.Errorf("parse config %q: %w", cfgPath, err)
+		return err
 	}
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -221,36 +214,28 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 	if isUdone && sch.Build == (schema.Build{}) {
 		sch.Build = schema.Build{Command: "udone build", Output: "dist"}
 	}
-	build := buildSettings(fs, schema.Build{Command: *buildCmd, Output: *distRel}, sch.Build)
+	build := buildSettings(fs, sch.Build)
 
-	var conn *sql.DB
+	originURL := strings.TrimSpace(*origin)
+	if originURL == "" {
+		originURL = defaultOriginURL(*addr)
+	}
+	parsedOrigin, err := url.Parse(originURL)
+	if err != nil {
+		parsedOrigin = &url.URL{} // server.New refuses originURL
+	}
+
 	var authSvc *auth.Service
-
 	authOn := *enableAuth || strings.TrimSpace(*adminEmail) != ""
 	if authOn {
-		resolvedDB := *dbPath
-		if !filepath.IsAbs(resolvedDB) {
-			resolvedDB = filepath.Join(absRoot, resolvedDB)
-		}
-		conn, err = db.Open(ctx, resolvedDB)
+		conn, err := db.Open(ctx, inRoot(absRoot, *dbPath))
 		if err != nil {
 			return err
 		}
 		defer func() {
 			retErr = errors.Join(retErr, conn.Close())
 		}()
-	}
 
-	originURL := strings.TrimSpace(*origin)
-	if originURL == "" {
-		originURL = defaultOriginURL(*addr)
-	}
-	secureCookie := false
-	if parsed, pErr := url.Parse(originURL); pErr == nil && parsed.Scheme == "https" {
-		secureCookie = true
-	}
-
-	if authOn {
 		var mailer auth.Mailer = &auth.LogMailer{Logger: logger}
 		if *smtpHost != "" {
 			mailer, err = auth.NewSMTPMailer(auth.SMTPConfig{
@@ -284,7 +269,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 
 	draftPreviewDir := ""
 	if build.Command != "" {
-		draftPreviewDir = filepath.Join(os.TempDir(), "udonecms-draft-"+*siteID)
+		// A preview deletes this directory first, so a name with "../" in it may
+		// not lead out of the temporary one.
+		name := strings.NewReplacer("/", "-", `\`, "-").Replace(*siteID)
+		draftPreviewDir = filepath.Join(os.TempDir(), "udonecms-draft-"+name)
 		if err := os.MkdirAll(draftPreviewDir, 0o755); err != nil {
 			return fmt.Errorf("create draft preview dir: %w", err)
 		}
@@ -310,81 +298,66 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 
 	distDir := ""
 	if build.Output != "" {
-		if filepath.IsAbs(build.Output) {
-			distDir = build.Output
-		} else {
-			distDir = filepath.Join(absRoot, build.Output)
-		}
-	}
-
-	originHost := "127.0.0.1"
-	originScheme := "http"
-	if parsed, pErr := url.Parse(originURL); pErr == nil {
-		if parsed.Hostname() != "" {
-			originHost = parsed.Hostname()
-		}
-		if parsed.Scheme != "" {
-			originScheme = parsed.Scheme
-		}
+		distDir = inRoot(absRoot, build.Output)
 	}
 
 	var servers []*http.Server
-	errCh := make(chan error, 3)
-	started := false
-	shutdownAll := func() error {
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		var joined error
-		for _, s := range servers {
-			joined = errors.Join(joined, s.Shutdown(shutdownCtx))
-		}
-		return joined
-	}
+	errCh := make(chan error, 3) // the editor and two previews
 	defer func() {
-		if !started && len(servers) > 0 {
-			retErr = errors.Join(retErr, shutdownAll())
+		// Shutdown waits over 5 seconds for a connection that has sent nothing yet,
+		// as browsers open them, so a shorter limit would make that an error.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		for _, s := range servers {
+			retErr = errors.Join(retErr, s.Shutdown(shutdownCtx))
 		}
 	}()
-
-	startPreviewServer := func(dir string, protect bool) (string, error) {
-		ln, lErr := net.Listen("tcp", "127.0.0.1:0")
-		if lErr != nil {
-			return "", fmt.Errorf("listen preview server: %w", lErr)
-		}
-		var pHandler http.Handler
-		if protect && authSvc != nil {
-			pHandler = server.NewPreviewHandler(dir, authSvc)
-		} else {
-			pHandler = server.NewPreviewHandler(dir, nil)
-		}
-		pSrv := &http.Server{
-			Handler:           pHandler,
+	serve := func(ln net.Listener, handler http.Handler) {
+		srv := &http.Server{
+			Handler:           handler,
 			ReadHeaderTimeout: 5 * time.Second,
 		}
-		servers = append(servers, pSrv)
+		servers = append(servers, srv)
 		go func() {
-			if serveErr := pSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-				errCh <- serveErr
+			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
 			}
 		}()
-		_, port, sErr := net.SplitHostPort(ln.Addr().String())
-		if sErr != nil {
-			return "", fmt.Errorf("parse preview port: %w", sErr)
-		}
-		return fmt.Sprintf("%s://%s:%s/", originScheme, originHost, port), nil
 	}
 
-	useLoopbackPreviews := originScheme == "http" && isLoopbackHost(originHost)
+	var listen net.ListenConfig
+	servePreview := func(handler http.Handler) (string, error) {
+		listenHost := "127.0.0.1"
+		if parsedOrigin.Hostname() == "::1" {
+			listenHost = "::1"
+		}
+		ln, err := listen.Listen(ctx, "tcp", net.JoinHostPort(listenHost, "0"))
+		if err != nil {
+			return "", fmt.Errorf("listen preview server: %w", err)
+		}
+		_, port, err := net.SplitHostPort(ln.Addr().String())
+		if err != nil {
+			return "", errors.Join(fmt.Errorf("parse preview port: %w", err), ln.Close())
+		}
+		serve(ln, handler)
+		return "http://" + net.JoinHostPort(parsedOrigin.Hostname(), port) + "/", nil
+	}
+
+	useLoopbackPreviews := parsedOrigin.Scheme == "http" && isLoopbackHost(parsedOrigin.Hostname())
 	previewURL := ""
 	if distDir != "" && useLoopbackPreviews {
-		previewURL, err = startPreviewServer(distDir, false)
+		previewURL, err = servePreview(server.NewPreviewHandler(distDir, nil))
 		if err != nil {
 			return err
 		}
 	}
 	draftPreviewURL := ""
 	if draftPreviewDir != "" && useLoopbackPreviews {
-		draftPreviewURL, err = startPreviewServer(draftPreviewDir, authOn)
+		handler := server.NewPreviewHandler(draftPreviewDir, nil)
+		if authSvc != nil {
+			handler = server.NewPreviewHandler(draftPreviewDir, authSvc)
+		}
+		draftPreviewURL, err = servePreview(handler)
 		if err != nil {
 			return err
 		}
@@ -399,10 +372,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		PreviewURL:      previewURL,
 		AllowedOrigin:   originURL,
 		DraftPreviewURL: draftPreviewURL,
-		SecureCookie:    secureCookie,
+		SecureCookie:    parsedOrigin.Scheme == "https",
 		Logger:          logger,
 	}
-	var listen net.ListenConfig
 	ln, err := listen.Listen(ctx, "tcp", *addr)
 	if err != nil {
 		return err
@@ -415,42 +387,31 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) (ret
 		return errors.Join(err, ln.Close())
 	}
 
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	servers = append(servers, srv)
-	started = true
+	serve(ln, handler)
 
-	go func() {
-		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			errCh <- serveErr
-		}
-	}()
-
-	ew := &errWriter{w: stdout}
-	ew.printf("udonecms listening on %s/\n", originURL)
-	ew.printf("  root:   %s\n", absRoot)
-	ew.printf("  config: %s\n", cfgPath)
-	ew.printf("  auth:   %v\n", authOn)
+	var banner strings.Builder
+	fmt.Fprintf(&banner, "udonecms listening on %s/\n", originURL)
+	fmt.Fprintf(&banner, "  root:   %s\n", absRoot)
+	fmt.Fprintf(&banner, "  config: %s\n", cfgPath)
+	fmt.Fprintf(&banner, "  auth:   %v\n", authOn)
 	if build.Command != "" {
-		ew.printf("  build:  %s\n", build.Command)
+		fmt.Fprintf(&banner, "  build:  %s\n", build.Command)
 	}
 	if previewURL != "" {
-		ew.printf("  preview: %s\n", previewURL)
+		fmt.Fprintf(&banner, "  preview: %s\n", previewURL)
 	}
 	if draftPreviewURL != "" {
-		ew.printf("  draft:   %s\n", draftPreviewURL)
+		fmt.Fprintf(&banner, "  draft:   %s\n", draftPreviewURL)
 	}
-	if ew.err != nil {
-		return errors.Join(fmt.Errorf("write startup banner: %w", ew.err), shutdownAll())
+	if _, err := io.WriteString(stdout, banner.String()); err != nil {
+		return fmt.Errorf("write startup banner: %w", err)
 	}
 
 	select {
 	case err := <-errCh:
-		return errors.Join(err, shutdownAll())
+		return err
 	case <-ctx.Done():
-		return shutdownAll()
+		return nil
 	}
 }
 
@@ -482,7 +443,7 @@ func defaultOriginURL(addr string) string {
 	if err != nil {
 		return "http://" + addr
 	}
-	if host == "" || host == "0.0.0.0" || host == "::" || host == "[::]" {
+	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
 	return "http://" + net.JoinHostPort(host, port)

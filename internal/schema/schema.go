@@ -2,6 +2,7 @@
 package schema
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -15,8 +16,7 @@ import (
 
 var (
 	slugTemplatePattern = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)
-	slugInvalidChars    = regexp.MustCompile(`[^a-z0-9_-]+`)
-	slugMultiHyphen     = regexp.MustCompile(`-+`)
+	slugSeparators      = regexp.MustCompile(`[^a-z0-9_]+`)
 )
 
 // ErrValidation is returned when entry data fails schema validation.
@@ -124,8 +124,7 @@ func ValidateEntry(col *Collection, data map[string]any) error {
 		if !field.Required {
 			continue
 		}
-		val, ok := data[field.Name]
-		if !ok || isEmptyValue(val) {
+		if isEmptyValue(data[field.Name]) {
 			return fmt.Errorf("%w: missing required field %q in collection %q", ErrValidation, field.Name, col.Name)
 		}
 	}
@@ -150,10 +149,9 @@ func validateAuthors(field Field, val any) error {
 }
 
 func isEmptyValue(val any) bool {
-	if val == nil {
-		return true
-	}
 	switch v := val.(type) {
+	case nil:
+		return true
 	case string:
 		return v == ""
 	case []any:
@@ -254,11 +252,7 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 		return nil, fmt.Errorf("parse config yaml: %w", err)
 	}
 
-	i18n := I18n{
-		Structure:     raw.I18n.Structure,
-		Locales:       raw.I18n.Locales,
-		DefaultLocale: raw.I18n.DefaultLocale,
-	}
+	i18n := I18n(raw.I18n)
 	if i18n.DefaultLocale == "" && len(i18n.Locales) > 0 {
 		i18n.DefaultLocale = i18n.Locales[0]
 	}
@@ -276,7 +270,7 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 	collections := make([]Collection, 0, len(raw.Collections))
 	for _, rc := range raw.Collections {
 		if rc.Name == "" {
-			return nil, fmt.Errorf("collection name must not be empty")
+			return nil, errors.New("collection name must not be empty")
 		}
 		if rc.Folder == "" {
 			return nil, fmt.Errorf("collection %q folder must not be empty", rc.Name)
@@ -294,23 +288,14 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 			return nil, fmt.Errorf("collection %q: %w", rc.Name, err)
 		}
 
-		create := true
-		if rc.Create != nil {
-			create = *rc.Create
-		}
-		del := true
-		if rc.Delete != nil {
-			del = *rc.Delete
-		}
-
 		collections = append(collections, Collection{
 			Name:           rc.Name,
 			Label:          rc.Label,
 			LabelSingular:  rc.LabelSingular,
 			Folder:         rc.Folder,
 			I18n:           rc.I18n,
-			Create:         create,
-			Delete:         del,
+			Create:         trueUnlessFalse(rc.Create),
+			Delete:         trueUnlessFalse(rc.Delete),
 			Slug:           rc.Slug,
 			PreviewPath:    strings.TrimSpace(rc.PreviewPath),
 			DraftPath:      strings.TrimSpace(rc.DraftPath),
@@ -321,11 +306,7 @@ func ParseDecapConfig(data []byte) (*Schema, error) {
 	}
 
 	return &Schema{
-		Backend: Backend{
-			Name:   raw.Backend.Name,
-			Repo:   raw.Backend.Repo,
-			Branch: raw.Backend.Branch,
-		},
+		Backend:      Backend(raw.Backend),
 		I18n:         i18n,
 		SiteURL:      strings.TrimSpace(raw.SiteURL),
 		MediaFolder:  raw.MediaFolder,
@@ -350,17 +331,13 @@ func convertAuthors(raw []rawAuthor) ([]Author, error) {
 	seen := make(map[string]struct{}, len(raw))
 	for _, ra := range raw {
 		if ra.ID == "" {
-			return nil, fmt.Errorf("author id must not be empty")
+			return nil, errors.New("author id must not be empty")
 		}
 		if _, exists := seen[ra.ID]; exists {
 			return nil, fmt.Errorf("duplicate author id %q", ra.ID)
 		}
 		seen[ra.ID] = struct{}{}
-		name := ra.Name
-		if name == "" {
-			name = ra.ID
-		}
-		authors = append(authors, Author{ID: ra.ID, Name: name})
+		authors = append(authors, Author{ID: ra.ID, Name: cmp.Or(ra.Name, ra.ID)})
 	}
 	return authors, nil
 }
@@ -392,19 +369,11 @@ func convertFields(raw []rawField) ([]Field, error) {
 	fields := make([]Field, 0, len(raw))
 	for _, rf := range raw {
 		if rf.Name == "" {
-			return nil, fmt.Errorf("field name must not be empty")
+			return nil, errors.New("field name must not be empty")
 		}
-		widget := rf.Widget
-		if widget == "" {
-			widget = "string"
-		}
+		widget := cmp.Or(rf.Widget, "string")
 		if !slices.Contains(supportedWidgets, widget) {
 			return nil, fmt.Errorf("field %q has unsupported widget %q", rf.Name, widget)
-		}
-
-		required := true
-		if rf.Required != nil {
-			required = *rf.Required
 		}
 
 		nested, err := convertFields(rf.Fields)
@@ -416,7 +385,7 @@ func convertFields(raw []rawField) ([]Field, error) {
 			Name:       rf.Name,
 			Label:      rf.Label,
 			Widget:     widget,
-			Required:   required,
+			Required:   trueUnlessFalse(rf.Required),
 			Hint:       rf.Hint,
 			Default:    rf.Default,
 			I18n:       normalizeI18nMode(rf.I18n),
@@ -430,6 +399,10 @@ func convertFields(raw []rawField) ([]Field, error) {
 		})
 	}
 	return fields, nil
+}
+
+func trueUnlessFalse(v *bool) bool {
+	return v == nil || *v
 }
 
 func normalizeI18nMode(v any) string {
@@ -446,19 +419,16 @@ func normalizeI18nMode(v any) string {
 	}
 }
 
+// stringifyDateFormat drops values that are not text, such as date_format: false.
 func stringifyDateFormat(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return ""
+	s, _ := v.(string)
+	return s
 }
 
 func normalizeTimeFormat(v any) any {
-	switch x := v.(type) {
-	case bool:
-		return x
-	case string:
-		return x
+	switch v.(type) {
+	case bool, string:
+		return v
 	default:
 		return nil
 	}
@@ -471,11 +441,7 @@ func ExpandSlug(tmpl string, fields map[string]any, fallback string, now time.Ti
 		return sanitizeSlug(fallback)
 	}
 	expanded := slugTemplatePattern.ReplaceAllStringFunc(tmpl, func(match string) string {
-		sub := slugTemplatePattern.FindStringSubmatch(match)
-		if len(sub) < 2 {
-			return ""
-		}
-		key := sub[1]
+		key := slugTemplatePattern.FindStringSubmatch(match)[1]
 		switch key {
 		case "year":
 			return now.Format("2006")
@@ -486,11 +452,8 @@ func ExpandSlug(tmpl string, fields map[string]any, fallback string, now time.Ti
 		case "slug":
 			return fallback
 		default:
-			if strings.HasPrefix(key, "fields.") {
-				fieldKey := strings.TrimPrefix(key, "fields.")
-				if v, ok := fields[fieldKey]; ok && v != nil {
-					return fmt.Sprint(v)
-				}
+			if name, ok := strings.CutPrefix(key, "fields."); ok && fields[name] != nil {
+				return fmt.Sprint(fields[name])
 			}
 			return ""
 		}
@@ -502,18 +465,11 @@ func ExpandSlug(tmpl string, fields map[string]any, fallback string, now time.Ti
 }
 
 func sanitizeSlug(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	s = slugInvalidChars.ReplaceAllString(s, "-")
-	s = slugMultiHyphen.ReplaceAllString(s, "-")
-	s = strings.Trim(s, "-_")
-	return s
+	return strings.Trim(slugSeparators.ReplaceAllString(strings.ToLower(raw), "-"), "-_")
 }
 
 func normalizeOptions(raw []any) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(raw))
+	var out []string
 	for _, item := range raw {
 		switch v := item.(type) {
 		case string:
