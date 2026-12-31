@@ -378,16 +378,20 @@ func sessionUser(r *http.Request, authSvc sessionAuthenticator) (*auth.User, err
 	return authSvc.AuthenticateSession(r.Context(), c.Value)
 }
 
-// NewPreviewHandler returns a handler serving dir at root "/", guarded by authSvc when non-nil.
+// NewPreviewHandler returns a handler serving dir at root "/", guarded by authSvc when
+// non-nil. It answers only to the names of this computer, for the reason of requireHost.
 func NewPreviewHandler(dir string, authSvc sessionAuthenticator) http.Handler {
 	fsHandler := http.FileServerFS(os.DirFS(dir))
-	if authSvc == nil {
-		return fsHandler
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := sessionUser(r, authSvc); err != nil {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if host, _ := splitHostPortDefault(r.Host, "http"); !isLoopbackHost(host) {
+			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
+		}
+		if authSvc != nil {
+			if _, err := sessionUser(r, authSvc); err != nil {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
 		}
 		fsHandler.ServeHTTP(w, r)
 	})

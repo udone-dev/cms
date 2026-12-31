@@ -20,6 +20,8 @@
 - Fixed: an upload named as `photo.写真` had an address that ends in a dot, which Windows does not keep.
 - **Fixed:** in `udonecms serve`, publishing, deleting and uploading also committed whatever else was staged in the site's repository, and pushed it with `-push`. A commit has only the files of the CMS now.
 - Fixed: in `udonecms serve`, deleting an entry that was never committed said it failed, although the files were gone. If the commit of a deletion fails, the files are put back.
+- **Breaking:** `udonecms serve` and `udonecms types` refuse an argument that is not a flag. They ignored it and every flag after it, so `udonecms serve site -auth` started without sign-in.
+- **Fixed, security:** the previews that `udonecms serve` has on a port of their own answered to any host, so a website that found the port could read a draft through DNS rebinding. They answer only to `localhost`, `127.0.0.1` and `[::1]`.
 
 ## [v0.4.0] - 2026-12-27
 
