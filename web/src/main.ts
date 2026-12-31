@@ -118,7 +118,6 @@ const api = new ApiClient();
 /** Of this site, once it is known which it is. */
 let drafts = new Drafts(localStorage, "");
 
-const liveWidthKey = "udonecms:live-width";
 let localAuthorKey = "udonecms:author";
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -177,8 +176,9 @@ const els = {
   newerNotice: requireElement<HTMLDivElement>("newer-notice"),
   takeNewerBtn: requireElement<HTMLButtonElement>("take-newer-btn"),
   keepMineBtn: requireElement<HTMLButtonElement>("keep-mine-btn"),
-  livePane: requireElement<HTMLElement>("live-pane"),
-  liveResizer: requireElement<HTMLElement>("live-resizer"),
+  livePane: requireElement<HTMLDialogElement>("live-pane"),
+  liveBar: requireElement<HTMLElement>("live-bar"),
+  liveSizeBtn: requireElement<HTMLButtonElement>("live-size-btn"),
   liveToggleBtn: requireElement<HTMLButtonElement>("live-toggle-btn"),
   previewDraftBtn: requireElement<HTMLButtonElement>("preview-draft-btn"),
   saveBtn: requireElement<HTMLButtonElement>("save-btn"),
@@ -358,7 +358,10 @@ function renderLive(): void {
   const shown = page !== null && liveOn && state.slug !== null;
   els.liveToggleBtn.hidden = page === null;
   els.liveToggleBtn.setAttribute("aria-pressed", String(liveOn));
-  els.livePane.hidden = !shown;
+  // Not show(), which would take the caret from the text.
+  if (shown) els.livePane.open = true;
+  else els.livePane.close();
+  els.liveSizeBtn.textContent = els.livePane.matches(":modal") ? "Shrink" : "Enlarge";
   els.livePane.parentElement?.classList.toggle("live", shown);
   if (shown) livePage.follow();
 }
@@ -1632,7 +1635,11 @@ function renderField(
           { key: "Mod-i", run: () => format(italic) },
           { key: "Mod-k", run: () => format(link) },
         ],
-        covered: () => barBottom(),
+        covered: () => {
+          const pane = els.livePane.getBoundingClientRect(); // all 0 when it is closed
+          const over = pane.left < input.dom.getBoundingClientRect().right && pane.top > innerHeight / 2 - pane.height / 2;
+          return { top: barBottom(), bottom: pane.height > 0 && over ? innerHeight - pane.top : 0 };
+        },
       });
 
       // Where the text begins once one has scrolled and the bars stick to the top.
@@ -2551,37 +2558,33 @@ els.deleteEntryBtn.addEventListener("click", () => {
   els.moreMenu.open = false;
   void deleteCurrentEntry();
 });
-/** Has the live page be this wide, in percent of the window; null is as wide as at first. */
-function setLiveWidth(percent: number | null): void {
-  const width = percent === null ? null : Math.round(Math.min(70, Math.max(25, percent)));
-  if (width === null) els.appShell.style.removeProperty("--live-w");
-  else els.appShell.style.setProperty("--live-w", `${width}vw`);
-  els.liveResizer.setAttribute("aria-valuenow", String(width ?? 40));
-  try {
-    if (width === null) localStorage.removeItem(liveWidthKey);
-    else localStorage.setItem(liveWidthKey, String(width));
-  } catch {
-    // reason: it is only as wide as at first the next time.
-  }
+/** Opens the live page large over the editor, or takes it back to its small window. */
+function enlargeLive(large: boolean): void {
+  els.livePane.close(); // since an open dialog cannot become a modal one
+  if (large) els.livePane.showModal();
+  renderLive();
 }
-const liveWidth = Number(localStorage.getItem(liveWidthKey));
-if (liveWidth > 0) setLiveWidth(liveWidth);
+els.liveSizeBtn.addEventListener("click", () => enlargeLive(!els.livePane.matches(":modal")));
+els.livePane.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  enlargeLive(false);
+});
+els.livePane.addEventListener("click", (e) => {
+  if (e.target === els.livePane && els.livePane.matches(":modal")) enlargeLive(false); // the backdrop
+});
 
-els.liveResizer.addEventListener("pointerdown", (e) => {
-  e.preventDefault();
-  els.liveResizer.setPointerCapture(e.pointerId);
+els.liveBar.addEventListener("mousedown", (e) => e.preventDefault()); // the caret stays in the text
+let grabbedAt = { x: 0, y: 0 };
+els.liveBar.addEventListener("pointerdown", (e) => {
+  if (els.livePane.matches(":modal") || e.target === els.liveSizeBtn) return;
+  const { left, top } = els.livePane.getBoundingClientRect();
+  grabbedAt = { x: e.clientX - left, y: e.clientY - top };
+  els.liveBar.setPointerCapture(e.pointerId);
 });
-els.liveResizer.addEventListener("pointermove", (e) => {
-  if (!els.liveResizer.hasPointerCapture(e.pointerId)) return;
-  const { clientWidth } = document.documentElement;
-  setLiveWidth((clientWidth - e.clientX) / clientWidth * 100);
-});
-els.liveResizer.addEventListener("dblclick", () => setLiveWidth(null));
-els.liveResizer.addEventListener("keydown", (e) => {
-  const step = { ArrowLeft: 2, ArrowRight: -2 }[e.key];
-  if (step === undefined) return;
-  e.preventDefault();
-  setLiveWidth(Number(els.liveResizer.getAttribute("aria-valuenow")) + step);
+els.liveBar.addEventListener("pointermove", (e) => {
+  if (!els.liveBar.hasPointerCapture(e.pointerId)) return;
+  els.livePane.style.setProperty("--live-x", `${e.clientX - grabbedAt.x}px`);
+  els.livePane.style.setProperty("--live-y", `${e.clientY - grabbedAt.y}px`);
 });
 
 els.liveToggleBtn.addEventListener("click", () => {

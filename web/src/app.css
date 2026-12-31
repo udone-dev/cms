@@ -236,44 +236,55 @@
     max-width: var(--compare-max-w);
   }
 
-  .shell.live {
-    grid-template-columns: var(--sidebar-w) minmax(min(480px, 45%), 1fr) minmax(0, var(--live-w, 40vw));
+  /* Leaves the small window its room. Compare needs all of it, and is under it. */
+  @media (min-width: 1180px) and (max-width: 1600px) {
+    .shell.live .workspace:not(.comparing-wide) {
+      max-width: min(var(--editor-max-w), 100% - 288px);
+      margin-left: 0;
+      padding-right: var(--space-4);
+    }
   }
 
-  .shell.live.sidebar-collapsed {
-    grid-template-columns: minmax(min(480px, 45%), 1fr) minmax(0, var(--live-w, 48vw));
-  }
-
-  .shell.live .workspace {
-    padding-inline: var(--space-6);
-  }
-
+  /* The live page: a small window over the editor, or most of the screen. */
   .live-pane {
-    position: sticky;
-    top: 0;
-    height: 100vh;
-    display: grid;
-    grid-template-rows: auto 1fr;
-    border-left: 1px solid var(--border);
+    --live-w: 272px;
+    --live-h: 340px;
+    position: fixed;
+    inset: clamp(var(--space-2), var(--live-y, 100vh), calc(100vh - var(--live-h) - var(--space-5))) auto auto
+      clamp(var(--space-2), var(--live-x, 100%), calc(100% - var(--live-w) - var(--space-4)));
+    z-index: 15;
+    width: var(--live-w);
+    height: var(--live-h);
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
     background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 12px 40px rgba(17, 24, 39, 0.18);
+    overflow: hidden;
   }
 
-  .live-resizer {
-    position: absolute;
-    inset: 0 auto 0 -5px;
-    z-index: 11;
-    width: 9px;
-    cursor: col-resize;
-    touch-action: none;
+  .live-pane[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
-  .live-resizer:is(:hover, :active, :focus-visible) {
-    background: linear-gradient(to right, transparent 3px, var(--focus) 3px 6px, transparent 6px);
-    outline: none;
+  .live-pane:modal {
+    inset: var(--space-5);
+    width: auto;
+    height: auto;
   }
 
-  .live-pane[hidden] {
-    display: none;
+  .live-pane::backdrop {
+    background: rgba(17, 24, 39, 0.5);
+  }
+
+  .live-view {
+    min-height: 0;
+    overflow: hidden;
   }
 
   .live-bar {
@@ -283,6 +294,14 @@
     padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--border);
     font-size: var(--text-caption);
+    white-space: nowrap;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+
+  .live-pane:modal .live-bar {
+    cursor: default;
   }
 
   .live-dot {
@@ -297,7 +316,10 @@
   }
 
   .live-note {
-    margin-left: auto;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--muted);
   }
 
@@ -305,11 +327,33 @@
     border-color: var(--focus);
   }
 
+  /* Small, the page is laid out twice as wide and drawn at half the size. */
   .live-frame {
-    width: 100%;
-    height: 100%;
+    display: block;
+    width: 200%;
+    height: 200%;
     border: 0;
     background: #fff;
+    transform: scale(0.5);
+    transform-origin: 0 0;
+  }
+
+  .live-pane:modal .live-frame {
+    width: 100%;
+    height: 100%;
+    transform: none;
+  }
+
+  .live-size-btn {
+    flex-shrink: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
   }
 
   .compare-header-row,
@@ -351,21 +395,8 @@
   }
 
   @media (max-width: 820px) {
-    .shell,
-    .shell.live,
-    .shell.live.sidebar-collapsed {
+    .shell {
       grid-template-columns: minmax(0, 1fr);
-    }
-
-    .live-resizer {
-      display: none;
-    }
-
-    .live-pane {
-      position: static;
-      height: 80vh;
-      border-left: 0;
-      border-top: 1px solid var(--border);
     }
 
     .sidebar {
@@ -583,38 +614,6 @@
     flex-wrap: wrap;
     gap: var(--space-3);
     margin-bottom: var(--space-5);
-  }
-
-  /* Beside the live page all of it has to fit in one row. The title is on the
-     page, and in the card below. */
-  .shell.live .topbar {
-    gap: var(--space-2);
-  }
-
-  .shell.live .topbar-title {
-    display: none;
-  }
-
-  .shell.live .topbar-actions {
-    flex: 1;
-    gap: var(--space-1-5);
-  }
-
-  .shell.live .topbar-sep {
-    display: none;
-  }
-
-  .shell.live :is(.topbar-select, .topbar-actions > button, .topbar-icon-btn) {
-    padding-inline: var(--space-2);
-  }
-
-  .shell.live .topbar-select {
-    max-width: 124px;
-    text-overflow: ellipsis;
-  }
-
-  .shell.live #save-btn {
-    margin-left: auto;
   }
 
   .topbar-left {
@@ -1172,7 +1171,7 @@
     }
 
     .md-tool-sep {
-      display: none; /* all the tools fit in one row beside the live page */
+      display: none; /* all the tools fit in one row beside another language */
     }
   }
 

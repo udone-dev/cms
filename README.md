@@ -61,7 +61,7 @@ What you write is kept in this browser at each keystroke, new entries too: go to
 
 ## The live page
 
-The page of the open entry can be beside the editor, in the site's own design, and follow what you type. The site shows it with its own components, so there is nothing to build. Drag its edge to change its width; Ctrl+P hides and shows it.
+The page of the open entry can be in a small window over the editor, in the site's own design, and follow what you type. The site shows it with its own components, so there is nothing to build. Drag it by its bar, or enlarge it to see it as large as visitors do; Ctrl+P hides and shows it.
 
 Give the site a page that shows drafts, and name it:
 
